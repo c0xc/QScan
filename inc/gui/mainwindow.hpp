@@ -28,17 +28,17 @@
 #include <QAction>
 #include <QSplitter>
 #include <QImage>
+#include <QPointF>
 #include <QRectF>
+
+#include <optional>
 
 #include "scan/scan_source.hpp"
 #include "scan/scan_manager.hpp"
 #include "document/document.hpp"
 #include "document/documentexporter.hpp"
-#include "processing/image_processor.hpp"
-#include "processing/crop_processor.hpp"
-#include "processing/rotate_processor.hpp"
-#include "processing/border_detector.hpp"
-#include "processing/smart_capture_processor.hpp"
+#include "processing/scan_crop_detector.hpp"
+#include "processing/camera_crop_detector.hpp"
 #include "gui/scanpreviewwidget.hpp"
 #include "gui/pagelistwidget.hpp"
 #include "gui/scancontrolpanel.hpp"
@@ -115,7 +115,13 @@ private slots:
     onPreviewClicked();
 
     void
+    onPreviewToggled(bool checked);
+
+    void
     onPreviewCropRectEdited(const QRectF &normalized_rect);
+
+    void
+    onPreviewHintPointClicked(const QPointF &normalized_pos);
 
 private:
 
@@ -125,10 +131,8 @@ private:
     DocumentExporter *m_exporter;
     
     //Processing components
-    BorderDetector *m_border_detector;
-    CropProcessor *m_crop_processor;
-    RotateProcessor *m_rotate_processor;
-    SmartCaptureProcessor *m_smart_capture_processor;
+    ScanCropDetector *m_scan_crop_detector;
+    CameraCropDetector *m_camera_crop_detector;
 
     //GUI components
     ScanPreviewWidget *m_preview;
@@ -145,6 +149,8 @@ private:
     //State
     ScanControlPanel::CropMode m_crop_mode;
     int m_current_page_index;
+    int m_auto_crop_tuning_level;
+    ScanCropDetector::Config m_auto_crop_base_config;
 
     //Preview state (for sources where no document page exists yet)
     QImage m_last_preview_image;
@@ -185,9 +191,6 @@ private:
     void
     removePendingBlankPage(int index);
 
-    QString
-    getSaveFileName();
-
     void
     showPageList();
 
@@ -198,13 +201,37 @@ private:
     applyRotation(int degrees);
 
     QRectF
-    detectAutoCropRectNorm(const QImage &image) const;
+    detectAutoCropRectNorm(const QImage &image, const std::optional<QPointF> &hint = std::nullopt) const;
+
+    bool
+    applyCameraAutoCrop(ScannedPage &page);
 
     void
-    updateCameraWarp(ScannedPage &page);
+    applyReportedDocSize(ScannedPage &page, const qscan::ScanPageInfo &page_info);
+
+    bool
+    applyAutoCrop(ScannedPage &page, const std::optional<QRectF> &preferred_crop_norm = std::nullopt);
+
+    QRectF
+    cropOverlayRectForPage(const ScannedPage &page) const;
 
     void
     showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_norm);
+
+    void
+    setPreviewActionIdle();
+
+    void
+    setPreviewActionStreaming();
+
+    void
+    setPreviewActionPending();
+
+    void
+    applyAutoCropTuningLevel(int level);
+
+    int
+    nextAutoCropTuningLevel() const;
 
 };
 

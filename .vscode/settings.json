@@ -5,7 +5,6 @@
         "*.cpp": "cpp"
     },
     "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
-    "cline.codeStyle": "C++ comments use //no space (e.g., //This is a comment)",
     "terminal.integrated.env.linux": {
         "BUILD_HINT": "Use 'bash scripts/build.sh' to build in container"
     },
@@ -25,5 +24,9 @@
                 "panel": "new"
             }
         }
-    ]
+    ],
+    "chat.tools.terminal.autoApprove": {
+        "/home/philip/pyenv/bin/python": true,
+        "scanimage": true
+    }
 }

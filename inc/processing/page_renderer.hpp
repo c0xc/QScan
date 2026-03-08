@@ -1,6 +1,6 @@
 /****************************************************************************
 **
-** Copyright (C) 2025 Philip Seeger (p@c0xc.net)
+** Copyright (C) 2025 Philip Seeger (philip@c0xc.net)
 ** This file is part of QScan.
 **
 ** QScan is free software: you can redistribute it and/or modify
@@ -18,16 +18,27 @@
 **
 ****************************************************************************/
 
-#include "processing/image_processor.hpp"
+#ifndef PROCESSING_PAGE_RENDERER_HPP
+#define PROCESSING_PAGE_RENDERER_HPP
 
-ImageProcessor::Capabilities
-ImageProcessor::availableCapabilities()
+#include <QRectF>
+
+class QImage;
+class ScannedPage;
+
+class PageRenderer
 {
-    Capabilities caps = Crop | Rotate | Enhance | BorderDetect;
-    
-#ifdef HAVE_OPENCV
-    caps |= SmartCapture;
-#endif
-    
-    return caps;
-}
+public:
+
+    static QImage
+    renderEditImage(const ScannedPage &page);
+
+    static QImage
+    renderProcessedImage(const ScannedPage &page);
+
+    static QRectF
+    suggestedCropRectNorm(const ScannedPage &page);
+
+};
+
+#endif //PROCESSING_PAGE_RENDERER_HPP

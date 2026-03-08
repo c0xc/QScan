@@ -36,11 +36,11 @@ class WebcamSource : public ScanSource
 
 public:
 
-    static bool
-    enumerateDevices(QList<ScanDeviceInfo> &devices);
-
     static QList<ScanDeviceInfo>
     enumerateDevices();
+
+    static bool
+    enumerateDevices(QList<ScanDeviceInfo> &devices);
 
     WebcamSource(const QString &device_identifier,
                  const QString &device_description,

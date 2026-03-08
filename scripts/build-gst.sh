@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build script for QScan using Podman container with Qt 6
-# Variant: GStreamer backend ON, QPDF OFF
-# Output directory: build-gst/
+# Variant: GStreamer backend ON, QPDF OFF, OpenCV OFF
+# Output directory: build/gstreamer/
 #
 # Usage: ./scripts/build-gst.sh [--rebuild-container]
 
@@ -57,7 +57,7 @@ echo "  - QSCAN_ENABLE_GSTREAMER=ON"
 echo "  - QSCAN_ENABLE_QPDF=OFF"
 
 PROJECT_DIR=$(pwd)
-BUILD_DIR="$PROJECT_DIR/build-gst"
+BUILD_DIR="$PROJECT_DIR/build/gstreamer"
 
 mkdir -p "$BUILD_DIR"
 
@@ -66,10 +66,10 @@ mkdir -p "$BUILD_DIR"
     -w /workspace \
     "$BUILD_IMAGE" \
     bash -c "
-        rm -rf build-gst && \
-        mkdir -p build-gst && \
-        cd build-gst && \
-        cmake .. ${CMAKE_FLAGS[*]} && \
+        rm -rf build/gstreamer && \
+        mkdir -p build/gstreamer && \
+        cd build/gstreamer && \
+        cmake ../.. ${CMAKE_FLAGS[*]} && \
         make -j\$(nproc)
     "
 

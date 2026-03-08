@@ -1,12 +1,18 @@
 #!/bin/bash
-cd "$(dirname "$0")/.."
-rm -rf build
-mkdir build
-cd build
+# Local development build (minimal, no container)
+# Variant: GStreamer OFF, QPDF OFF, OpenCV OFF
+# Output directory: build/local/
+#
+# For GStreamer/QPDF/OpenCV, use container builds (build.sh, build-gst.sh)
 
-# Minimal build
-# For Gst etc, we use the build container (build.sh)
-# That's why those deps are disabled here:
-#   The following required packages were not found: - gstreamer-app-1.0
-cmake .. -DQSCAN_ENABLE_GSTREAMER=OFF -DQSCAN_ENABLE_QPDF=OFF
+cd "$(dirname "$0")/.."
+rm -rf build/local
+mkdir -p build/local
+cd build/local
+
+# Minimal build - deps disabled because local system may not have them
+cmake ../.. -DQSCAN_ENABLE_GSTREAMER=OFF -DQSCAN_ENABLE_QPDF=OFF
 make -j$(nproc)
+
+echo "Build successful!"
+echo "Binary is in: build/local/qscan"

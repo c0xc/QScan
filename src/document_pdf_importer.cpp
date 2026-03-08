@@ -70,8 +70,8 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
     return false;
 #else
     QPdfDocument pdf;
-    const QPdfDocument::Status status = pdf.load(path);
-    if (status != QPdfDocument::Status::Ready)
+    pdf.load(path);
+    if (pdf.status() != QPdfDocument::Status::Ready)
     {
         error_out = QStringLiteral("Failed to open PDF");
         return false;
@@ -101,7 +101,6 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
 
         ScannedPage page(image);
         page.setScanTime(QDateTime::currentDateTime());
-        page.setAcquisitionKind(ScannedPage::AcquisitionKind::Scan);
         page.setScanResolutionDpi(dpi);
         page.setEffectiveResolutionDpi(dpi);
         page.setSourceName(fi.fileName());

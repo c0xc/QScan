@@ -29,7 +29,10 @@
 ScanControlPanel::ScanControlPanel(QWidget *parent)
                 : QWidget(parent),
                   m_advanced_visible(false),
-                  m_crop_auto_reclick_pending(false)
+                                    m_crop_auto_reclick_pending(false),
+                                    m_auto_crop_level(0),
+                                    m_auto_crop_level_count(3),
+                                    m_auto_crop_warning_tooltip()
 {
     setupUi();
 }
@@ -172,10 +175,34 @@ ScanControlPanel::setAutoCropWarning(const QString &tooltip, bool enabled)
         return;
 
     m_crop_auto_button->setProperty("qscanAutoWarn", enabled);
-    m_crop_auto_button->setToolTip(tooltip);
+    m_auto_crop_warning_tooltip = enabled ? tooltip : QString();
+
+    QString level_suffix;
+    if (m_auto_crop_level_count > 0)
+    {
+        level_suffix = tr("Sensitivity %1/%2").arg(m_auto_crop_level + 1).arg(m_auto_crop_level_count);
+    }
+
+    QString effective_tooltip;
+    if (enabled && !tooltip.isEmpty())
+        effective_tooltip = QStringLiteral("%1\n%2").arg(tooltip, level_suffix);
+    else
+        effective_tooltip = tr("Auto crop (click again to increase sensitivity)\n%1").arg(level_suffix);
+
+    m_crop_auto_button->setToolTip(effective_tooltip);
     m_crop_auto_button->style()->unpolish(m_crop_auto_button);
     m_crop_auto_button->style()->polish(m_crop_auto_button);
     m_crop_auto_button->update();
+}
+
+void
+ScanControlPanel::setAutoCropSensitivityLevel(int level, int level_count)
+{
+    m_auto_crop_level = qMax(0, level);
+    m_auto_crop_level_count = qMax(1, level_count);
+
+    const bool warn = m_crop_auto_button && m_crop_auto_button->property("qscanAutoWarn").toBool();
+    setAutoCropWarning(m_auto_crop_warning_tooltip, warn);
 }
 
 void
@@ -307,7 +334,7 @@ ScanControlPanel::setupUi()
     m_crop_mode_group->addButton(m_crop_manual_button, (int)CropManual);
     crop_layout->addWidget(m_crop_manual_button);
 
-    m_crop_auto_button->setToolTip(tr("Auto crop (click again to try next candidate)"));
+    m_crop_auto_button->setToolTip(tr("Auto crop (click again to increase sensitivity)"));
     connect(m_crop_auto_button, &QToolButton::pressed, this, [this]()
     {
         m_crop_auto_reclick_pending = (cropMode() == CropAuto);

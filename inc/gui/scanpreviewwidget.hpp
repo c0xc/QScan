@@ -27,6 +27,7 @@
 #include <QGraphicsRectItem>
 #include <QGraphicsPathItem>
 #include <QImage>
+#include <QPointF>
 #include <QRectF>
 
 /**
@@ -111,6 +112,9 @@ signals:
 
     void
     cropRectEdited(const QRectF &normalized_rect);
+
+    void
+    hintPointClicked(const QPointF &normalized_pos);
 
 protected:
 

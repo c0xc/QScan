@@ -1,15 +1,17 @@
 #!/bin/bash
 # Build script for QScan using container with Qt6 webcam backend (QtCamera)
 # Variant: GStreamer OFF, QPDF OFF, OpenCV OFF (minimal)
-# Output directory: build-qt6/
+# Output directory: build/minimal/
 #
 # Usage: ./scripts/build-qt6.sh [--rebuild-container]
 
 set -e
 
 OCI_ENGINE="${OCI_ENGINE:-podman}"
-BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-fedora}"
+# BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-fedora}"
+BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-rocky8}"
 BUILD_IMAGE="qscan-fedora-36"
+# BUILD_IMAGE="qscan-rocky8-qt6"
 
 CMAKE_FLAGS=(
     -DQSCAN_ENABLE_GSTREAMER=OFF
@@ -58,7 +60,7 @@ echo "  - QSCAN_ENABLE_QPDF=OFF"
 echo "  - QSCAN_ENABLE_OPENCV=OFF"
 
 PROJECT_DIR=$(pwd)
-BUILD_DIR="$PROJECT_DIR/build-qt6"
+BUILD_DIR="$PROJECT_DIR/build/minimal"
 
 mkdir -p "$BUILD_DIR"
 
@@ -67,10 +69,10 @@ mkdir -p "$BUILD_DIR"
     -w /workspace \
     "$BUILD_IMAGE" \
     bash -c "
-        rm -rf build-qt6 && \
-        mkdir -p build-qt6 && \
-        cd build-qt6 && \
-        cmake .. ${CMAKE_FLAGS[*]} && \
+        rm -rf build/minimal && \
+        mkdir -p build/minimal && \
+        cd build/minimal && \
+        cmake ../.. ${CMAKE_FLAGS[*]} && \
         make -j\$(nproc)
     "
 

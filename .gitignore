@@ -3,8 +3,8 @@ VERSION
 
 /obj/
 /bin/
-/build-appimage/
-/build-gst/
+
+/build/
 
 /platforms/
 
@@ -19,9 +19,9 @@ VERSION
 /uic_wrapper.sh
 /Makefile
 
-/build
 *.AppImage
 /AppDir/
+/squashfs-root/
 /AblageP/
 RESEARCH_NOTES/
 

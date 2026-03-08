@@ -213,6 +213,21 @@ ScanPreviewWidget::resizeEvent(QResizeEvent *event)
 void
 ScanPreviewWidget::mousePressEvent(QMouseEvent *event)
 {
+    if (event && (event->button() == Qt::LeftButton) && (event->modifiers() & Qt::ShiftModifier) && m_image_item)
+    {
+        const QPointF scene_pos = mapToScene(event->pos());
+        const QRectF img_scene = imageSceneRect();
+        if (!img_scene.isEmpty() && img_scene.contains(scene_pos))
+        {
+            const QPointF local = scene_pos - img_scene.topLeft();
+            const qreal nx = qBound<qreal>(0.0, local.x() / img_scene.width(), 1.0);
+            const qreal ny = qBound<qreal>(0.0, local.y() / img_scene.height(), 1.0);
+            emit hintPointClicked(QPointF(nx, ny));
+            event->accept();
+            return;
+        }
+    }
+
     if (event && (event->button() == Qt::LeftButton) && m_crop_overlay_enabled && m_crop_rect_item && m_image_item)
     {
         const QPoint view_pos = event->pos();

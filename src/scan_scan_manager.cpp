@@ -30,11 +30,13 @@
 
 #include <QFileInfo>
 #include <QSet>
-#include <QDateTime>
 #include <QXmlStreamReader>
 
-QString
-ScanManager::esclSuggestedLabelFromScannerCapabilitiesXml(const QByteArray &caps)
+namespace
+{
+
+static QString
+esclSuggestedLabelFromScannerCapabilitiesXml(const QByteArray &caps)
 {
     if (caps.isEmpty())
         return QString();
@@ -58,10 +60,10 @@ ScanManager::esclSuggestedLabelFromScannerCapabilitiesXml(const QByteArray &caps
     return QString();
 }
 
+} //namespace
+
 ScanManager::ScanManager(QObject *parent)
-           : QObject(parent),
-             m_device_cache_valid(false),
-             m_devices_cached_at_ms(0)
+           : QObject(parent)
 {
 }
 
@@ -72,25 +74,6 @@ ScanManager::~ScanManager()
 bool
 ScanManager::initialize()
 {
-    //Reuse recent enumeration cache
-    const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
-    if (m_device_cache_valid && m_devices_cached_at_ms > 0)
-    {
-        const qint64 age_ms = now_ms - m_devices_cached_at_ms;
-        if (age_ms >= 0 && age_ms < kDeviceCacheTtlMs)
-        {
-            Debug(QS("Initialization using cached device list (age_ms=%lld count=%lld)",
-                     static_cast<long long>(age_ms),
-                     static_cast<long long>(m_devices.count())));
-            return true;
-        }
-
-        Debug(QS("Device cache expired (age_ms=%lld ttl_ms=%lld), refreshing",
-                 static_cast<long long>(age_ms),
-                 static_cast<long long>(kDeviceCacheTtlMs)));
-    }
-    m_device_cache_valid = false;
-
     //Reset device list
     Debug(QS("Initializing, clearing device list"));
     m_devices.clear();
@@ -102,10 +85,6 @@ ScanManager::initialize()
     //Enumerate cameras
     Debug(QS("Enumerating camera devices..."));
     enumerateCameras();
-
-    //Update enumeration cache timestamp
-    m_device_cache_valid = true;
-    m_devices_cached_at_ms = QDateTime::currentMSecsSinceEpoch();
 
     Debug(QS("Initialization complete, total %lld device(s) found", static_cast<long long>(m_devices.count())));
     return true; //always succeed - even if no devices found
@@ -279,12 +258,8 @@ ScanManager::testEsclEndpoint(const QString &user_input,
 void
 ScanManager::enumerateScanners()
 {
-    //Enumerate scanner backends
-    QList<ScanDeviceInfo> sane_devices;
-    const bool sane_ok = ScannerSource::enumerateDevices(sane_devices);
-    if (!sane_ok)
-        Debug(QS("Scanner enumeration failed - backend initialization or SANE query issue"));
-
+    //Enumerate devices via scanner backends
+    QList<ScanDeviceInfo> sane_devices = ScannerSource::enumerateDevices();
     const long long raw_sane_count = static_cast<long long>(sane_devices.count());
     Debug(QS("SANE enumeration raw returned %lld device(s)", raw_sane_count));
 
@@ -330,7 +305,7 @@ ScanManager::enumerateScanners()
     m_devices.append(scanner_devices);
     m_devices.append(camera_devices_from_sane);
 
-    //Append configured eSCL endpoints
+    //Append user-configured network scanners (eSCL)
     QSet<QString> seen;
     foreach (const ScanDeviceInfo &dev, m_devices)
         seen.insert(dev.name);
@@ -338,7 +313,7 @@ ScanManager::enumerateScanners()
     ProfileSettings *settings = ProfileSettings::useDefaultProfile();
     QVariantList list = settings->variant("network_scanners").toList();
 
-    //Migrate legacy endpoint settings
+    //Migrate older entries to include an explicit ignore_cert_error flag
     bool list_changed = false;
     for (int i = 0; i < list.size(); ++i)
     {
@@ -360,7 +335,7 @@ ScanManager::enumerateScanners()
         settings->save();
     }
 
-    //Append endpoints from profile settings
+    //Add endpoints from profile settings
     int added = 0;
     foreach (const QVariant &v, list)
     {
@@ -384,26 +359,23 @@ ScanManager::enumerateScanners()
         Debug(QS("Added %d eSCL endpoint(s) from profile settings", added));
 }
 
-bool
+void
 ScanManager::enumerateCameras()
 {
-    //Run backend camera enumeration
     QList<ScanDeviceInfo> camera_devices;
     bool success = enumerateCameras(camera_devices);
-
-    //Handle backend failure separately from empty result
+    
+    //On camera detection error, don't crash...
     if (!success)
     {
-        //Keep existing list unchanged on backend failure
         Debug(QS("Camera enumeration failed - likely backend initialization issue"));
-        emit enumerationWarning(QStringLiteral("Camera"),
-            tr("Camera backend failed to initialize."));
-        return false;
+        emit enumerationWarning(QS("Camera"), QS("Camera backend initialization failed"));
+        return;
     }
-
+    
     Debug(QS("Camera enumeration returned %lld device(s)", static_cast<long long>(camera_devices.count())));
 
-    //Append only new camera devices
+    //Avoid duplicates
     QSet<QString> seen;
     foreach (const ScanDeviceInfo &dev, m_devices)
         seen.insert(dev.name);
@@ -415,13 +387,11 @@ ScanManager::enumerateCameras()
         m_devices.append(dev);
         seen.insert(dev.name);
     }
-
-    return true;
 }
 
 bool
 ScanManager::enumerateCameras(QList<ScanDeviceInfo> &devices)
 {
-    //Delegate to webcam backend selector
+    //Enumerate camera devices with error detection
     return WebcamSource::enumerateDevices(devices);
 }

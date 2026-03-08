@@ -71,6 +71,9 @@ public:
     void
     setAutoCropWarning(const QString &tooltip, bool enabled);
 
+    void
+    setAutoCropSensitivityLevel(int level, int level_count);
+
 
 signals:
 
@@ -122,6 +125,9 @@ private:
     QToolButton *m_crop_manual_button;
     QButtonGroup *m_crop_mode_group;
     bool m_crop_auto_reclick_pending;
+    int m_auto_crop_level;
+    int m_auto_crop_level_count;
+    QString m_auto_crop_warning_tooltip;
     QPushButton *m_rotate_left_button;
     QPushButton *m_rotate_right_button;
 

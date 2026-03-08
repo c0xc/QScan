@@ -22,7 +22,9 @@
 #include <atomic>
 #include <cstring>
 #include <dlfcn.h>
+#include <errno.h>
 #include <memory>
+#include <poll.h>
 #include <strings.h>
 
 #include <sane/sane.h>
@@ -642,16 +644,16 @@ private:
     {
         //Expose scan stream watchdog as an environment override
         //keeps GUI/backend interface stable while allowing tuning for broken drivers
-        static const qint64 kDefaultMs = 60LL * 1000LL;
+        static const qint64 default_ms = 30LL * 1000LL;
 
         const QByteArray raw = qgetenv("QSCAN_SANE_READ_INACTIVITY_TIMEOUT_MS");
         if (raw.isEmpty())
-            return kDefaultMs;
+            return default_ms;
 
         bool ok = false;
         const qlonglong v = QString::fromLocal8Bit(raw).trimmed().toLongLong(&ok);
         if (!ok)
-            return kDefaultMs;
+            return default_ms;
 
         //Allow disabling via <=0 for debugging
         return (qint64)v;
@@ -1324,9 +1326,9 @@ private:
             buffer.reserve(sane_bytes_per_line * (parms.lines > 0 ? parms.lines : 1024));
 
         //Stream until EOF with watchdogs for missing EOF and stalled drivers
-        //Guard against broken backends that never emit EOF
-        //-If expected byte count is known and reached, force page end and cancel cleanup
-        //-If backend returns GOOD with no progress for too long, time out and cancel cleanup
+        //Some SANE drivers are "insane" and can stall forever without returning EOF or bytes
+        //If expected byte count is known and reached, force page end and request sane_cancel() cleanup
+        //If no data arrives for too long, time out and request sane_cancel() cleanup (see QSCAN_SANE_READ_INACTIVITY_TIMEOUT_MS)
         QElapsedTimer inactivity;
         inactivity.start();
 
@@ -1335,6 +1337,19 @@ private:
         const qint64 expected_bytes = (parms.lines > 0 && sane_bytes_per_line > 0)
                                           ? (qint64)sane_bytes_per_line * (qint64)parms.lines
                                           : 0;
+
+        //If supported by the backend, use sane_get_select_fd() to avoid blocking forever in sane_read()
+        //This allows us to enforce the existing inactivity timeout even when the driver would otherwise block
+        SANE_Int select_fd = -1;
+        const bool have_select_fd = (sane_get_select_fd(m_handle, &select_fd) == SANE_STATUS_GOOD) && (select_fd >= 0);
+
+        auto makeReadTimeoutError = [inactivity_timeout_ms](QString *out)
+        {
+            if (!out)
+                return;
+            *out = QStringLiteral("Timed out while reading scan data (no progress for %1 ms). You can adjust this via QSCAN_SANE_READ_INACTIVITY_TIMEOUT_MS.")
+                       .arg(inactivity_timeout_ms);
+        };
 
         while (true)
         {
@@ -1345,6 +1360,38 @@ private:
                 if (needs_cancel_cleanup_out)
                     *needs_cancel_cleanup_out = true;
                 return QImage();
+            }
+
+            if (have_select_fd && inactivity_timeout_ms > 0)
+            {
+                const qint64 remaining_ms = inactivity_timeout_ms - inactivity.elapsed();
+                if (remaining_ms <= 0)
+                {
+                    Debug(QS("SANE read timeout: no progress for %lld ms; forcing cancel",
+                             (long long)inactivity_timeout_ms));
+                    makeReadTimeoutError(error_out);
+                    if (needs_cancel_cleanup_out)
+                        *needs_cancel_cleanup_out = true;
+                    return QImage();
+                }
+
+                pollfd pfd;
+                pfd.fd = (int)select_fd;
+                pfd.events = POLLIN;
+                pfd.revents = 0;
+
+                //Poll in small slices so cancel requests are handled promptly
+                const int slice_ms = (int)std::min<qint64>(remaining_ms, 250);
+                const int pr = ::poll(&pfd, 1, slice_ms);
+                if (pr == 0)
+                    continue;
+                if (pr < 0)
+                {
+                    if (errno == EINTR)
+                        continue;
+                    Debug(QS("SANE poll(select_fd=%d) FAILED: errno=%d", (int)select_fd, errno));
+                    //Fall back to direct sane_read()
+                }
             }
 
             //Read in chunks; 32 KiB keeps overhead low without huge stack buffers
@@ -1385,9 +1432,7 @@ private:
                 {
                     Debug(QS("SANE read timeout: no progress for %lld ms; forcing cancel",
                              (long long)inactivity_timeout_ms));
-                    if (error_out)
-                        *error_out = QStringLiteral("Timed out while reading scan data (no progress for %1 ms). You can adjust this via QSCAN_SANE_READ_INACTIVITY_TIMEOUT_MS.")
-                                         .arg(inactivity_timeout_ms);
+                    makeReadTimeoutError(error_out);
                     if (needs_cancel_cleanup_out)
                         *needs_cancel_cleanup_out = true;
                     return QImage();
@@ -1635,8 +1680,8 @@ probeSaneBackendsDlopen()
     //Root cause: If jpeg/openssl/tiff libs are bundled in AppImage, host SANE backends
     //loaded via dlopen() bind against AppImage libs first (via LD_LIBRARY_PATH),
     //then fail with unresolved versioned symbols:
-    //- libsane-hpaio.so: OPENSSL_3.3.0 not found via AppImage libcrypto/libssl
-    //- libsane-airscan.so: LIBJPEG_6.2 symbol mismatch via libtiff/libjpeg chain
+    //libsane-hpaio.so: OPENSSL_3.3.0 not found via AppImage libcrypto/libssl
+    //libsane-airscan.so: LIBJPEG_6.2 symbol mismatch via libtiff/libjpeg chain
 
     const QStringList probe_backends = {QStringLiteral("hpaio"), QStringLiteral("airscan")};
     const QStringList backend_dirs =

@@ -1,5 +1,7 @@
 #!/bin/bash
 # Build script for QScan using container with Qt 6 -> AppImage
+# Variant: Full-featured build (GStreamer ON, QPDF ON, OpenCV ON)
+# Output directory: build/full/
 #
 # Usage: ./scripts/build.sh [--rebuild-container] [--no-gst]
 #   --rebuild-container: Force rebuild of the container image
@@ -11,13 +13,14 @@ set -e
 OCI_ENGINE="${OCI_ENGINE:-podman}"
 CREATE_APPIMAGE="${CREATE_APPIMAGE:-true}"
 # Base container image (Qt environment)
-#BASE_IMAGE="${BASE_IMAGE:-qt-6.4-fedora-36}"
-BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-fedora}"
+# BASE_IMAGE="${BASE_IMAGE:-qt-6.4-fedora-36}"
+# BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-fedora}"
+BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-rocky8}"
 BUILD_IMAGE="qscan-fedora-36"
 
 # CMake feature flags
 CMAKE_FLAGS=(
-    #-DQSCAN_ENABLE_GSTREAMER=ON
+    -DQSCAN_ENABLE_GSTREAMER=ON
     -DQSCAN_ENABLE_QPDF=ON
     -DQSCAN_ENABLE_OPENCV=ON
 )
@@ -121,7 +124,7 @@ fi
 echo "Building QScan in container: $BUILD_IMAGE"
 
 PROJECT_DIR=$(pwd)
-BUILD_DIR="$PROJECT_DIR/build-appimage"
+BUILD_DIR="$PROJECT_DIR/build/full"
 
 # Create build directory
 mkdir -p "$BUILD_DIR"
@@ -132,10 +135,10 @@ mkdir -p "$BUILD_DIR"
     -w /workspace \
     "$BUILD_IMAGE" \
     bash -c "
-        rm -rf build-appimage && \
-        mkdir -p build-appimage && \
-        cd build-appimage && \
-        cmake .. ${CMAKE_FLAGS[*]} && \
+        rm -rf build/full && \
+        mkdir -p build/full && \
+        cd build/full && \
+        cmake ../.. ${CMAKE_FLAGS[*]} && \
         make -j\$(nproc)
     "
 
@@ -155,7 +158,7 @@ if [ $? -eq 0 ]; then
             -v "$PROJECT_DIR:/workspace:Z" \
             -w /workspace \
             "$BUILD_IMAGE" \
-            bash -c "BUILD_DIR=/workspace/build-appimage bash /workspace/scripts/create-appimage.sh"
+            bash -c "BUILD_DIR=/workspace/build/full bash /workspace/scripts/create-appimage.sh"
         
         if [ $? -eq 0 ]; then
             echo ""

@@ -28,6 +28,7 @@
 #include <QSizeF>
 #include <QString>
 #include <QVariantMap>
+#include <QPolygonF>
 
 /**
  * Represents a single scanned page with its image and metadata.
@@ -38,21 +39,9 @@ class ScannedPage
 {
 public:
 
-    enum class AcquisitionKind //TODO remove
-    {
-        Scan,
-        Preview
-    };
-
     ScannedPage();
 
     ScannedPage(const QImage &img);
-
-    void
-    setAcquisitionKind(AcquisitionKind kind); //TODO remove
-
-    AcquisitionKind
-    acquisitionKind() const;
 
     void
     setAutoCropApplied(bool applied);
@@ -77,15 +66,20 @@ public:
     QImage
     originalImage() const;
 
-    //Optional: cache a perspective-warped image for camera input
     void
-    setWarpedImage(const QImage &img);
+    setCameraDocumentCorners(const QPolygonF &corners, double confidence);
+
+    void
+    clearCameraDocument();
 
     bool
-    hasWarpedImage() const;
+    hasCameraDocument() const;
 
-    QImage
-    warpedImage() const;
+    QPolygonF
+    cameraDocumentCorners() const;
+
+    double
+    cameraDocumentConfidence() const;
 
     /**
      * Get the raw scanned image (without transformations).
@@ -113,7 +107,10 @@ public:
     * Compatibility alias for currentImage.
     */
     QImage
-    rotatedImage() const; //TODO
+    rotatedImage() const;
+
+    bool
+    isCameraInput() const;
 
     QSize
     pixelSize() const;
@@ -281,14 +278,14 @@ private:
 
     QImage m_image;
     QImage m_original_image;
-    QImage m_warped_image;
+    QPolygonF m_camera_document_corners;
+    double m_camera_document_confidence;
     int m_rotation;         //0, 90, 180, 270
     QRectF m_crop_rect;     //normalized (0.0-1.0)
     QDateTime m_scan_time;
     QString m_source_name;
     QString m_source_description;
 
-    AcquisitionKind m_acquisition_kind;
     bool m_auto_crop_applied;
 
     int m_scan_resolution_dpi;

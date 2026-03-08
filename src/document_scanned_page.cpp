@@ -23,64 +23,53 @@
 #include <QTransform>
 
 #include "document/scannedpage.hpp"
+#include "processing/page_renderer.hpp"
 
 ScannedPage::ScannedPage()
            : m_rotation(0),
-                         m_crop_rect(0.0, 0.0, 1.0, 1.0),
-                         m_acquisition_kind(AcquisitionKind::Scan),
-                         m_auto_crop_applied(false),
-                         m_scan_resolution_dpi(0),
-                         m_scan_area_mm(),
-                         m_auto_page_size(false),
-                         m_used_adf(false),
-                         m_used_duplex(false),
-                         m_reported_document_size_valid(false),
-                         m_reported_document_size_mm(),
-                         m_reported_paper_name(),
-                         m_backend_kind(),
-                         m_backend_details(),
-                         m_effective_resolution_valid(false),
-                         m_effective_resolution_dpi(0),
-                         m_effective_color_mode_valid(false),
-                         m_effective_color_mode()
+             m_crop_rect(0.0, 0.0, 1.0, 1.0),
+             m_auto_crop_applied(false),
+             m_scan_resolution_dpi(0),
+             m_scan_area_mm(),
+             m_auto_page_size(false),
+             m_used_adf(false),
+             m_used_duplex(false),
+             m_reported_document_size_valid(false),
+             m_reported_document_size_mm(),
+             m_reported_paper_name(),
+             m_backend_kind(),
+             m_backend_details(),
+             m_effective_resolution_valid(false),
+             m_effective_resolution_dpi(0),
+             m_effective_color_mode_valid(false),
+             m_effective_color_mode()
 {
+    m_camera_document_confidence = 0.0;
     m_scan_time = QDateTime::currentDateTime();
 }
 
 ScannedPage::ScannedPage(const QImage &img)
            : m_image(img),
+             m_camera_document_confidence(0.0),
              m_rotation(0),
-                         m_crop_rect(0.0, 0.0, 1.0, 1.0),
-             m_acquisition_kind(AcquisitionKind::Scan),
+             m_crop_rect(0.0, 0.0, 1.0, 1.0),
              m_auto_crop_applied(false),
-                         m_scan_resolution_dpi(0),
-                         m_scan_area_mm(),
-                         m_auto_page_size(false),
-                         m_used_adf(false),
+             m_scan_resolution_dpi(0),
+             m_scan_area_mm(),
+             m_auto_page_size(false),
+             m_used_adf(false),
              m_used_duplex(false),
              m_reported_document_size_valid(false),
              m_reported_document_size_mm(),
-                         m_reported_paper_name(),
-                         m_backend_kind(),
-                         m_backend_details(),
-                         m_effective_resolution_valid(false),
-                         m_effective_resolution_dpi(0),
-                         m_effective_color_mode_valid(false),
-                         m_effective_color_mode()
+             m_reported_paper_name(),
+             m_backend_kind(),
+             m_backend_details(),
+             m_effective_resolution_valid(false),
+             m_effective_resolution_dpi(0),
+             m_effective_color_mode_valid(false),
+             m_effective_color_mode()
 {
     m_scan_time = QDateTime::currentDateTime();
-}
-
-void
-ScannedPage::setAcquisitionKind(AcquisitionKind kind)
-{
-    m_acquisition_kind = kind;
-}
-
-ScannedPage::AcquisitionKind
-ScannedPage::acquisitionKind() const
-{
-    return m_acquisition_kind;
 }
 
 void
@@ -119,24 +108,6 @@ ScannedPage::originalImage() const
     return m_original_image;
 }
 
-void
-ScannedPage::setWarpedImage(const QImage &img)
-{
-    m_warped_image = img;
-}
-
-bool
-ScannedPage::hasWarpedImage() const
-{
-    return !m_warped_image.isNull();
-}
-
-QImage
-ScannedPage::warpedImage() const
-{
-    return m_warped_image;
-}
-
 QImage
 ScannedPage::rawImage() const
 {
@@ -146,27 +117,7 @@ ScannedPage::rawImage() const
 QImage
 ScannedPage::processedImage() const
 {
-    QImage result = m_image;
-    
-    //Apply rotation
-    if (m_rotation != 0)
-    {
-        QTransform transform;
-        transform.rotate(m_rotation);
-        result = result.transformed(transform);
-    }
-    
-    //Apply crop
-    if (m_crop_rect != QRectF(0.0, 0.0, 1.0, 1.0))
-    {
-        int x = m_crop_rect.x() * result.width();
-        int y = m_crop_rect.y() * result.height();
-        int w = m_crop_rect.width() * result.width();
-        int h = m_crop_rect.height() * result.height();
-        result = result.copy(x, y, w, h);
-    }
-    
-    return result;
+    return PageRenderer::renderProcessedImage(*this);
 }
 
 QImage
@@ -175,19 +126,48 @@ ScannedPage::rotatedImage() const
     return currentImage();
 }
 
+bool
+ScannedPage::isCameraInput() const
+{
+    return m_backend_kind == QStringLiteral("Webcam");
+}
+
 QImage
 ScannedPage::currentImage() const
 {
-    QImage result = m_image;
+    return PageRenderer::renderEditImage(*this);
+}
 
-    if (m_rotation != 0)
-    {
-        QTransform transform;
-        transform.rotate(m_rotation);
-        result = result.transformed(transform);
-    }
+void
+ScannedPage::setCameraDocumentCorners(const QPolygonF &corners, double confidence)
+{
+    m_camera_document_corners = corners;
+    m_camera_document_confidence = confidence;
+}
 
-    return result;
+void
+ScannedPage::clearCameraDocument()
+{
+    m_camera_document_corners.clear();
+    m_camera_document_confidence = 0.0;
+}
+
+bool
+ScannedPage::hasCameraDocument() const
+{
+    return m_camera_document_confidence > 0.0 && m_camera_document_corners.size() == 4;
+}
+
+QPolygonF
+ScannedPage::cameraDocumentCorners() const
+{
+    return m_camera_document_corners;
+}
+
+double
+ScannedPage::cameraDocumentConfidence() const
+{
+    return m_camera_document_confidence;
 }
 
 QSize

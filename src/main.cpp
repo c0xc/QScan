@@ -156,6 +156,7 @@ main(int argc, char *argv[])
 
     //Initialize scan manager
     ScanManager scan_manager;
+    //Runtime self-check may show Camera failed to initialize
     QObject::connect(&scan_manager, &ScanManager::enumerationWarning, [](const QString &backend, const QString &msg)
     { //TODO move this to window for delayed error popup or frame
         QMessageBox::warning(0, 

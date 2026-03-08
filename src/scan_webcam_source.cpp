@@ -88,16 +88,25 @@ WebcamSource::~WebcamSource()
 QList<ScanDeviceInfo>
 WebcamSource::enumerateDevices()
 {
-    //Collect devices via failure-aware overload
-    QList<ScanDeviceInfo> devices;
-    enumerateDevices(devices);
+#ifdef USE_GSTREAMER
+    Debug(QS("Enumerating webcam devices using backend=GStreamer"));
+    QList<ScanDeviceInfo> devices = enumerateDevices_GStreamer();
+    Debug(QS("Webcam enumeration (GStreamer) returned %lld device(s)", static_cast<long long>(devices.size())));
     return devices;
+#elif defined(USE_QTCAMERA)
+    Debug(QS("Enumerating webcam devices using backend=QtCamera"));
+    QList<ScanDeviceInfo> devices = enumerateDevices_QtCamera();
+    Debug(QS("Webcam enumeration (QtCamera) returned %lld device(s)", static_cast<long long>(devices.size())));
+    return devices;
+#else
+    Debug(QS("Webcam enumeration: no backend compiled in"));
+    return QList<ScanDeviceInfo>();
+#endif
 }
 
 bool
 WebcamSource::enumerateDevices(QList<ScanDeviceInfo> &devices)
 {
-    //Use active webcam backend with explicit success status
 #ifdef USE_GSTREAMER
     Debug(QS("Enumerating webcam devices using backend=GStreamer"));
     bool success = enumerateDevices_GStreamer(devices);
@@ -209,15 +218,16 @@ WebcamSource::startScan(const ScanParameters &params)
         qscan::ScanPageInfo info;
         info.backend_kind = "Webcam";
         emit pageScanned(frame, 0, info);
+        m_is_scanning = false;
         emit scanComplete();
     }
     else
     {
         Debug(QS("startScan: failed to capture frame from <%s>", CSTR(m_device_identifier)));
+        m_is_scanning = false;
         emit scanError("Failed to capture frame from webcam");
     }
 
-    m_is_scanning = false;
     return !frame.isNull();
 }
 
@@ -255,8 +265,6 @@ WebcamSource::captureFrame()
 bool
 WebcamSource::startPreview()
 {
-    static const int kPreviewWarmupMs = 2500;
-
     if (!m_is_initialized)
     {
         Debug(QS("startPreview: not initialized"));
@@ -313,8 +321,8 @@ WebcamSource::isOpen() const
 void
 WebcamSource::onPreviewTimer()
 {
-    static const int kPreviewWarmupMs = 2500;
-    static const int kPreviewFailTimeoutMs = 1500;
+    static const int preview_warmup_ms = 2500;
+    static const int preview_fail_timeout_ms = 1500;
 
     if (!m_live_preview_active)
         return;
@@ -330,7 +338,7 @@ WebcamSource::onPreviewTimer()
     {
         //Allow backend startup time before counting failures
         //QtCamera/GStreamer may need a short warmup before first frame arrives
-        if (m_preview_start_time.isValid() && m_preview_start_time.elapsed() < kPreviewWarmupMs)
+        if (m_preview_start_time.isValid() && m_preview_start_time.elapsed() < preview_warmup_ms)
             return;
 
         if (!m_preview_fail_start_time.isValid())
@@ -339,7 +347,7 @@ WebcamSource::onPreviewTimer()
         m_frame_fail_count++;
         //Stop preview only if repeated polls failed for long enough after warmup
         //This avoids false failures when frame delivery is briefly delayed
-        if (m_frame_fail_count >= 10 && m_preview_fail_start_time.elapsed() >= kPreviewFailTimeoutMs)
+        if (m_frame_fail_count >= 10 && m_preview_fail_start_time.elapsed() >= preview_fail_timeout_ms)
         {
             //One automatic restart can recover some webcams that report active=1 before frames flow
             if (!m_preview_restart_attempted && m_backend)

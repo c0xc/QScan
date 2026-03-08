@@ -75,16 +75,12 @@ ScannerSource::~ScannerSource()
 QList<ScanDeviceInfo>
 ScannerSource::enumerateDevices()
 {
-    //Collect devices via failure-aware overload
-    QList<ScanDeviceInfo> devices;
-    enumerateDevices(devices);
-    return devices;
+    return enumerateDevices_SANE();
 }
 
 bool
 ScannerSource::enumerateDevices(QList<ScanDeviceInfo> &devices)
 {
-    //Delegate to SANE backend enumeration
     return enumerateDevices_SANE(devices);
 }
 
@@ -193,8 +189,8 @@ ScannerSource::startScan(const ScanParameters &params)
 
                 if (canceled)
                 {
-                    Q_EMIT self->scanCanceled();
                     self->m_is_scanning = false;
+                    Q_EMIT self->scanCanceled();
                     return;
                 }
 
@@ -203,13 +199,13 @@ ScannerSource::startScan(const ScanParameters &params)
                     QString msg = error;
                     if (msg.isEmpty())
                         msg = self->tr("Scan failed");
-                    Q_EMIT self->scanError(msg);
                     self->m_is_scanning = false;
+                    Q_EMIT self->scanError(msg);
                     return;
                 }
 
-                Q_EMIT self->scanComplete();
                 self->m_is_scanning = false;
+                Q_EMIT self->scanComplete();
             }, Qt::QueuedConnection);
         }
     });

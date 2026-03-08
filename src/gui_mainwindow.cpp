@@ -19,19 +19,22 @@
 ****************************************************************************/
 
 #include <QFileDialog>
+#include <QMessageBox>
 #include <QFileInfo>
 #include <QFont>
 #include <QLabel>
 #include <QSizePolicy>
+#include <QHBoxLayout>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QWidget>
-#include <QMessageBox>
 #include <QTimer>
 #include <QVector>
 
 #include "gui/mainwindow.hpp"
 #include "core/profilesettings.hpp"
 #include "scan/document_size.hpp"
+#include "processing/page_renderer.hpp"
 
 namespace
 {
@@ -102,10 +105,8 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_scan_source(source),
             m_document(0),
             m_exporter(0),
-            m_border_detector(0),
-            m_crop_processor(0),
-            m_rotate_processor(0),
-            m_smart_capture_processor(0),
+                        m_scan_crop_detector(0),
+                        m_camera_crop_detector(0),
             m_preview(0),
             m_page_list(0),
             m_control_panel(0),
@@ -117,6 +118,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_size_status_label(0),
             m_crop_mode(ScanControlPanel::CropOff),
             m_current_page_index(-1),
+            m_auto_crop_tuning_level(0),
             m_last_preview_crop_rect_norm(QRectF(0.0, 0.0, 1.0, 1.0)),
             m_scan_session_base_index(0),
             m_scan_session_precreated_blank_index(-1),
@@ -135,10 +137,9 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
     m_exporter = new DocumentExporter;
 
     //Create processors
-    m_border_detector = new BorderDetector;
-    m_crop_processor = new CropProcessor;
-    m_rotate_processor = new RotateProcessor;
-    m_smart_capture_processor = new SmartCaptureProcessor;
+    m_scan_crop_detector = new ScanCropDetector;
+    m_camera_crop_detector = new CameraCropDetector;
+    m_auto_crop_base_config = m_scan_crop_detector->config();
 
     //Setup UI
     setupUi();
@@ -190,72 +191,528 @@ MainWindow::~MainWindow()
     }
 
     delete m_exporter;
-    delete m_border_detector;
-    delete m_crop_processor;
-    delete m_rotate_processor;
-    delete m_smart_capture_processor;
+    delete m_scan_crop_detector;
+    delete m_camera_crop_detector;
 }
 
 void
-MainWindow::updateCameraWarp(ScannedPage &page)
+MainWindow::setupUi()
 {
-    //Warp mode is for camera input only
-    if (page.backendKind() != QStringLiteral("Webcam"))
+    //Create central layout
+    QWidget *central = new QWidget(this);
+    QHBoxLayout *layout = new QHBoxLayout(central);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(6);
+
+    //Create main splitter
+    m_splitter = new QSplitter(Qt::Horizontal, central);
+    layout->addWidget(m_splitter);
+
+    //Create page list
+    m_page_list = new PageListWidget(m_document, m_splitter);
+    m_page_list->setMinimumWidth(160);
+    connect(m_page_list, SIGNAL(pageSelected(int)),
+        this, SLOT(onPageSelected(int)));
+    connect(m_page_list, SIGNAL(deletePageRequested(int)),
+        this, SLOT(onDeletePageRequested(int)));
+
+    //Create preview
+    m_preview = new ScanPreviewWidget(m_splitter);
+    m_preview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    m_preview->showPlaceholder();
+    connect(m_preview, SIGNAL(cropRectEdited(const QRectF&)),
+        this, SLOT(onPreviewCropRectEdited(const QRectF&)));
+    connect(m_preview, SIGNAL(hintPointClicked(const QPointF&)),
+        this, SLOT(onPreviewHintPointClicked(const QPointF&)));
+
+    //Create right-side control panel and branding
+    QWidget *right_panel = new QWidget(m_splitter);
+    QVBoxLayout *right_layout = new QVBoxLayout(right_panel);
+    right_layout->setContentsMargins(0, 0, 0, 0);
+    right_layout->setSpacing(8);
+
+    m_control_panel = new ScanControlPanel(right_panel);
+    right_layout->addWidget(m_control_panel, 1);
+    connect(m_control_panel, SIGNAL(rotateLeftRequested()),
+        this, SLOT(onRotateLeftRequested()));
+    connect(m_control_panel, SIGNAL(rotateRightRequested()),
+        this, SLOT(onRotateRightRequested()));
+    connect(m_control_panel, SIGNAL(cropModeChanged(int)),
+        this, SLOT(onCropModeChanged(int)));
+    connect(m_control_panel, SIGNAL(nextCropRequested()),
+        this, SLOT(onNextCropRequested()));
+    connect(m_control_panel, SIGNAL(adfModeChanged(bool)),
+        this, SLOT(onAdfModeChanged(bool)));
+
+    m_branding_label = new QLabel(tr("QScan"), right_panel);
+    QFont branding_font = m_branding_label->font();
+    branding_font.setBold(true);
+    m_branding_label->setFont(branding_font);
+    m_branding_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    right_layout->addWidget(m_branding_label, 0);
+
+    m_splitter->setStretchFactor(0, 0);
+    m_splitter->setStretchFactor(1, 1);
+    m_splitter->setStretchFactor(2, 0);
+
+    QList<int> initial_sizes;
+    initial_sizes << 220 << 800 << 320;
+    m_splitter->setSizes(initial_sizes);
+
+    setCentralWidget(central);
+
+    //Create status bar widgets
+    m_status_bar = new QStatusBar(this);
+    setStatusBar(m_status_bar);
+
+    m_scanner_status_label = new QLabel(tr("Ready"), this);
+    m_page_status_label = new QLabel(tr("No pages"), this);
+    m_size_status_label = new QLabel(tr("Area: N/A"), this);
+
+    m_status_bar->addWidget(m_scanner_status_label);
+    m_status_bar->addPermanentWidget(m_page_status_label);
+    m_status_bar->addPermanentWidget(m_size_status_label, 1);
+
+    //Hide page list for single-page workflows
+    hidePageList();
+}
+
+void
+MainWindow::createActions()
+{
+    m_act_scan = new QAction(tr("&Scan"), this);
+    connect(m_act_scan, SIGNAL(triggered()),
+            this, SLOT(onScanClicked()));
+
+    m_act_preview = new QAction(tr("&Preview"), this);
+    m_act_preview->setCheckable(true);
+    connect(m_act_preview, SIGNAL(triggered(bool)),
+            this, SLOT(onPreviewToggled(bool)));
+
+    m_act_cancel = new QAction(tr("&Cancel"), this);
+    m_act_cancel->setEnabled(false);
+    connect(m_act_cancel, &QAction::triggered, this, [this]()
+    {
+        if (!m_scan_source)
+            return;
+        m_scan_source->cancelScan();
+        m_act_cancel->setEnabled(false);
+    });
+
+    m_act_save = new QAction(tr("&Save"), this);
+    connect(m_act_save, SIGNAL(triggered()),
+            this, SLOT(onSaveClicked()));
+
+    m_act_quit = new QAction(tr("&Quit"), this);
+    connect(m_act_quit, SIGNAL(triggered()),
+            this, SLOT(onQuitClicked()));
+}
+
+void
+MainWindow::createToolbar()
+{
+    m_toolbar = addToolBar(tr("Main"));
+    if (!m_toolbar)
         return;
 
-    //Get raw source image
+    m_toolbar->setMovable(false);
+    m_toolbar->addAction(m_act_preview);
+    m_toolbar->addAction(m_act_scan);
+    m_toolbar->addAction(m_act_cancel);
+    m_toolbar->addSeparator();
+    m_toolbar->addAction(m_act_save);
+    m_toolbar->addSeparator();
+    m_toolbar->addAction(m_act_quit);
+}
+
+void
+MainWindow::updateStatusBar()
+{
+    //Update scanner status text
+    if (m_scanner_status_label)
+    {
+        if (m_scan_source && m_scan_source->isScanning())
+            m_scanner_status_label->setText(tr("\u231b Scanning..."));
+        else
+            m_scanner_status_label->setText(tr("Ready"));
+    }
+
+    //Update page counter
+    updatePageStatusLabel();
+
+    //Update control panel state from backend capabilities and activity
+    if (m_control_panel && m_scan_source)
+    {
+        m_control_panel->setCapabilities(m_scan_source->capabilities());
+        m_control_panel->setScanControlsEnabled(!m_scan_source->isScanning());
+    }
+}
+
+void
+MainWindow::updatePageStatusLabel()
+{
+    //Handle empty document state
+    if (!m_page_status_label)
+        return;
+
+    const int count = m_document ? m_document->pageCount() : 0;
+    if (count <= 0)
+    {
+        m_page_status_label->setText(tr("No pages"));
+        return;
+    }
+
+    //Show selected page index using 1-based numbering
+    const int shown_index = (m_current_page_index >= 0 && m_current_page_index < count)
+        ? m_current_page_index + 1
+        : count;
+    m_page_status_label->setText(tr("Page %1 / %2").arg(shown_index).arg(count));
+}
+
+void
+MainWindow::selectPage(int index)
+{
+    if (!m_page_list)
+        return;
+
+    QSignalBlocker blocker(m_page_list);
+    m_page_list->selectPageIndex(index);
+    blocker.unblock();
+    onPageSelected(index);
+}
+
+void
+MainWindow::removePendingBlankPage(int index)
+{
+    //Validate index against current document
+    if (!m_document)
+        return;
+
+    if (index < 0 || index >= m_document->pageCount())
+        return;
+
+    const ScannedPage &page = m_document->page(index);
+    if (!page.rawImage().isNull())
+        return;
+
+    //Remove placeholder page and refresh page list
+    m_document->removePage(index);
+    if (m_page_list)
+        m_page_list->refresh();
+
+    //Rebase selected index after deletion
+    if (m_current_page_index == index)
+        m_current_page_index = -1;
+    else if (m_current_page_index > index)
+        --m_current_page_index;
+}
+
+void
+MainWindow::showPageList()
+{
+    if (m_page_list)
+        m_page_list->show();
+}
+
+void
+MainWindow::hidePageList()
+{
+    if (m_page_list)
+        m_page_list->hide();
+}
+
+void
+MainWindow::applyRotation(int degrees)
+{
+    //Validate selected page
+    if (!m_document || m_current_page_index < 0 || m_current_page_index >= m_document->pageCount())
+        return;
+
+    //Apply wrapped rotation in 90deg steps
+    ScannedPage &page = m_document->page(m_current_page_index);
+    const int current = page.rotation();
+    int next = current + degrees;
+    next %= 360;
+    if (next < 0)
+        next += 360;
+    page.setRotation(next);
+
+    //Refresh preview and thumbnail list
+    showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
+    if (m_page_list)
+        m_page_list->refresh();
+}
+
+void
+MainWindow::setPreviewActionIdle()
+{
+    if (!m_act_preview)
+        return;
+
+    m_act_preview->setEnabled(true);
+    m_act_preview->setChecked(false);
+    m_act_preview->setText(tr("&Preview"));
+}
+
+void
+MainWindow::setPreviewActionStreaming()
+{
+    if (!m_act_preview)
+        return;
+
+    m_act_preview->setEnabled(true);
+    m_act_preview->setChecked(true);
+    m_act_preview->setText(tr("Stop &Preview"));
+}
+
+void
+MainWindow::setPreviewActionPending()
+{
+    if (!m_act_preview)
+        return;
+
+    //Pending single-frame preview request
+    //Scanner preview is not a toggleable stream
+    m_act_preview->setChecked(true);
+    m_act_preview->setEnabled(false);
+    m_act_preview->setText(tr("&Preview"));
+}
+
+void
+MainWindow::onPreviewToggled(bool checked)
+{
+    //Validate backend
+    if (!m_scan_source)
+    {
+        setPreviewActionIdle();
+        return;
+    }
+
+    //Stop live preview
+    if (!checked)
+    {
+        m_scan_source->stopPreview();
+        setPreviewActionIdle();
+        return;
+    }
+
+    //Start preview
+    const bool ok = m_scan_source->startPreview();
+    if (!ok)
+    {
+        setPreviewActionIdle();
+        statusBar()->showMessage(tr("Preview failed to start"), 3000);
+        return;
+    }
+
+    //Update action state
+    if (m_scan_source->capabilities().hasLivePreview())
+        setPreviewActionStreaming();
+    else
+        setPreviewActionPending();
+}
+
+void
+MainWindow::onAdfModeChanged(bool enabled)
+{
+    Q_UNUSED(enabled);
+    updateStatusBar();
+}
+
+void
+MainWindow::onPreviewFrameReady(const QImage &image)
+{
+    if (image.isNull() || !m_preview)
+        return;
+
+    m_last_preview_image = image;
+
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    QRectF crop_norm = unit;
+
+    if (m_crop_mode == ScanControlPanel::CropManual)
+        crop_norm = m_last_preview_crop_rect_norm.isValid() ? m_last_preview_crop_rect_norm : unit;
+    else if (m_crop_mode == ScanControlPanel::CropAuto && m_scan_source && !m_scan_source->capabilities().hasLivePreview())
+        crop_norm = detectAutoCropRectNorm(image);
+
+    m_last_preview_crop_rect_norm = crop_norm;
+    showPreviewWithCrop(image, crop_norm);
+
+    //For scanner single-image preview (not webcam live stream), reset button after receiving frame
+    if (m_scan_source && !m_scan_source->capabilities().hasLivePreview())
+        setPreviewActionIdle();
+}
+
+void
+MainWindow::onPreviewClicked()
+{
+    //No dedicated click signal in ScanPreviewWidget currently
+}
+
+void
+MainWindow::onPreviewCropRectEdited(const QRectF &normalized_rect)
+{
+    if (!m_preview)
+        return;
+
+    if (m_crop_mode == ScanControlPanel::CropOff)
+        return;
+
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    QRectF crop = normalized_rect.isValid() ? normalized_rect : unit;
+    crop = crop.intersected(unit);
+
+    if (m_document && m_current_page_index >= 0 && m_current_page_index < m_document->pageCount())
+    {
+        ScannedPage &page = m_document->page(m_current_page_index);
+        page.setCropRect(crop);
+        page.setAutoCropApplied(false);
+        if (m_page_list)
+            m_page_list->refresh();
+    }
+    else
+    {
+        m_last_preview_crop_rect_norm = crop;
+    }
+}
+
+bool
+MainWindow::applyCameraAutoCrop(ScannedPage &page)
+{
+    if (!page.isCameraInput())
+        return false;
+
     const QImage base = page.hasOriginalImage() ? page.originalImage() : page.rawImage();
     if (base.isNull())
-        return;
+        return false;
 
-    //Crop Off => show original (unwarped) image
-    if (m_crop_mode == ScanControlPanel::CropOff)
+    if (!m_camera_crop_detector || !m_camera_crop_detector->isAvailable())
     {
-        if (page.rawImage() != base)
-            page.setImage(base);
+        page.clearCameraDocument();
+        return false;
+    }
+
+    const CameraCropDetector::DetectedDocument doc = m_camera_crop_detector->detectDocument(base);
+    if (!doc.isValid())
+    {
+        page.clearCameraDocument();
+        return false;
+    }
+
+    page.setCameraDocumentCorners(doc.corners, doc.confidence);
+    return true;
+}
+
+void
+MainWindow::applyReportedDocSize(ScannedPage &page, const qscan::ScanPageInfo &page_info)
+{
+    if (page_info.has_reported_paper_size)
+    {
+        page.setReportedDocumentSizeMm(page_info.reported_paper_size_mm, page_info.reported_paper_name);
         return;
     }
 
-    //No manual crop (polygon crop not supported)
+    if (!m_scan_source)
+        return;
+
+    const ScanSource::ReportedDocumentSize rep = m_scan_source->reportedDocumentSize();
+    if (rep.valid)
+        page.setReportedDocumentSizeMm(rep.mm_size, rep.paper_name);
+}
+
+bool
+MainWindow::applyAutoCrop(ScannedPage &page, const std::optional<QRectF> &preferred_crop_norm)
+{
     if (m_crop_mode != ScanControlPanel::CropAuto)
-        return;
+        return false;
 
-    //Reuse cached warp if already computed
-    if (page.hasWarpedImage())
+    if (page.isCameraInput())
     {
-        if (page.rawImage() != page.warpedImage())
-            page.setImage(page.warpedImage());
-        return;
+        const bool available = m_camera_crop_detector && m_camera_crop_detector->isAvailable();
+        const bool ok = applyCameraAutoCrop(page);
+        if (ok)
+        {
+            if (m_control_panel)
+                m_control_panel->setAutoCropWarning(QString(), false);
+            return true;
+        }
+
+        if (!available)
+        {
+            if (m_control_panel)
+                m_control_panel->setAutoCropWarning(tr("OpenCV not enabled"), true);
+            statusBar()->showMessage(tr("Auto-crop unavailable (OpenCV not enabled)"), 3500);
+            return false;
+        }
+
+        if (m_control_panel)
+            m_control_panel->setAutoCropWarning(tr("No document detected"), true);
+        statusBar()->showMessage(tr("Auto-crop: no document detected"), 3500);
+        return false;
     }
 
-    //TODO smart? open!
-    if (!m_smart_capture_processor || !m_smart_capture_processor->isAvailable())
+    //Detect crop rect on the displayed image
+    //Preferred crop is used as hint; if detection fails, it is used as fallback
+    const QImage display = page.currentImage();
+    std::optional<QPointF> hint = std::nullopt;
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    QRectF preferred = unit;
+
+    if (preferred_crop_norm.has_value())
     {
-        if (page.rawImage() != base)
-            page.setImage(base);
-        return;
+        preferred = preferred_crop_norm.value().intersected(unit);
+        if (preferred.isValid() && preferred != unit)
+            hint = preferred.center();
     }
 
-    //Detect perspective-warped document
-    const DetectedRegion region = m_smart_capture_processor->detectDocument(base);
-    if (!region.isValid())
+    const QRectF crop_norm = detectAutoCropRectNorm(display, hint);
+
+    if (crop_norm != QRectF(0.0, 0.0, 1.0, 1.0))
     {
-        if (page.rawImage() != base)
-            page.setImage(base);
-        return;
+        page.setCropRect(crop_norm);
+
+        if (m_control_panel)
+            m_control_panel->setAutoCropWarning(QString(), false);
+
+        return true;
     }
 
-    //Extract perspective-warped document
-    const QImage warped = m_smart_capture_processor->extractDocument(base, region);
-    if (warped.isNull())
+    //Fallback: keep the known-good preferred crop instead of dropping to full image
+    if (preferred.isValid() && preferred != unit)
     {
-        if (page.rawImage() != base)
-            page.setImage(base);
-        return;
+        page.setCropRect(preferred);
+
+        if (m_control_panel)
+            m_control_panel->setAutoCropWarning(QString(), false);
+
+        statusBar()->showMessage(tr("Auto-crop: using previous crop"), 2500);
+        return true;
     }
 
-    page.setWarpedImage(warped);
-    page.setImage(warped);
+    if (m_control_panel)
+        m_control_panel->setAutoCropWarning(tr("No border detected"), true);
+
+    static const int auto_crop_no_border_message_ms = 3500;
+    statusBar()->showMessage(tr("Auto-crop: no border detected"), auto_crop_no_border_message_ms);
+    return false;
+}
+
+QRectF
+MainWindow::cropOverlayRectForPage(const ScannedPage &page) const
+{
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+
+    if (m_crop_mode == ScanControlPanel::CropOff)
+        return unit;
+
+    if (page.isCameraInput())
+    {
+        if (m_crop_mode == ScanControlPanel::CropAuto && page.autoCropApplied() && page.hasCameraDocument())
+            return PageRenderer::suggestedCropRectNorm(page);
+        return unit;
+    }
+
+    return page.cropRect().isValid() ? page.cropRect() : unit;
 }
 
 void
@@ -272,8 +729,7 @@ MainWindow::onScanClicked()
     if (m_scan_source->isPreviewActive())
     {
         m_scan_source->stopPreview();
-        m_act_preview->setChecked(false);
-        m_act_preview->setText(tr("&Preview"));
+        setPreviewActionIdle();
     }
 
     //Get scan parameters from control panel
@@ -299,7 +755,6 @@ MainWindow::onScanClicked()
         placeholder.setScanAreaMm(params.scan_area);
         placeholder.setUsedAdf(params.use_adf);
         placeholder.setUsedDuplex(params.use_duplex);
-        placeholder.setAcquisitionKind(ScannedPage::AcquisitionKind::Scan);
 
         m_document->addPage(placeholder);
         const int idx = m_document->pageCount() - 1;
@@ -323,7 +778,27 @@ MainWindow::onScanClicked()
         m_scanner_status_label->setText(tr("\u231b Scanning..."));
     else
         statusBar()->showMessage(tr("Scanning..."));
-    m_scan_source->startScan(params);
+
+    const bool scan_started = m_scan_source->startScan(params);
+    if (!scan_started)
+    {
+        if (m_scanner_status_label)
+            m_scanner_status_label->setText(tr("Ready"));
+
+        if (m_scan_session_precreated_blank_index >= 0 && !m_scan_session_has_received_page)
+            removePendingBlankPage(m_scan_session_precreated_blank_index);
+
+        m_scan_session_precreated_blank_index = -1;
+        m_scan_session_has_received_page = false;
+        m_scan_session_params_valid = false;
+
+        if (m_act_cancel) m_act_cancel->setEnabled(false);
+        if (m_act_scan) m_act_scan->setEnabled(true);
+        setPreviewActionIdle();
+
+        statusBar()->showMessage(tr("Scan failed to start"), 3000);
+        updateStatusBar();
+    }
 }
 
 void
@@ -337,7 +812,12 @@ MainWindow::onSaveClicked()
     }
 
     //Pick output filename
-    QString filename = getSaveFileName();
+    QString filename = QFileDialog::getSaveFileName(
+        this,
+        tr("Save Document"),
+        QString(),
+        tr("PDF Files (*.pdf);;JPEG Files (*.jpg *.jpeg)")
+    );
     if (filename.isEmpty())
         return;
 
@@ -413,8 +893,6 @@ MainWindow::onQuitClicked()
 void
 MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::ScanPageInfo &page_info)
 {
-    bool autocrop_was_applied = false;
-
     m_scan_session_has_received_page = true;
 
     const int target_index = m_scan_session_base_index + page_number;
@@ -423,7 +901,6 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     while (m_document->pageCount() <= target_index)
     {
         ScannedPage placeholder;
-        placeholder.setAcquisitionKind(ScannedPage::AcquisitionKind::Scan);
         if (m_scan_source)
         {
             placeholder.setSourceName(m_scan_source->deviceName());
@@ -447,13 +924,12 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     if (is_webcam)
     {
         page.setOriginalImage(image);
-        page.setWarpedImage(QImage());
+        page.clearCameraDocument();
     }
 
     //Store image in page object
     page.setImage(image);
     page.setScanTime(QDateTime::currentDateTime());
-    page.setAcquisitionKind(ScannedPage::AcquisitionKind::Scan);
     page.setAutoCropApplied(false);
     page.setCropRect(QRectF(0.0, 0.0, 1.0, 1.0));
 
@@ -469,16 +945,7 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
         page.setSourceName(m_scan_source->deviceName());
         page.setSourceDescription(m_scan_source->deviceDescription());
 
-        if (page_info.has_reported_paper_size)
-        {
-            page.setReportedDocumentSizeMm(page_info.reported_paper_size_mm, page_info.reported_paper_name);
-        }
-        else
-        {
-            const ScanSource::ReportedDocumentSize rep = m_scan_source->reportedDocumentSize();
-            if (rep.valid)
-                page.setReportedDocumentSizeMm(rep.mm_size, rep.paper_name);
-        }
+        applyReportedDocSize(page, page_info);
     }
     if (m_scan_session_params_valid)
     {
@@ -490,33 +957,12 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
         page.setUsedDuplex(m_scan_session_params.use_duplex);
     }
 
-    //Auto mode: use warped image for camera pages
-    if (is_webcam)
-        updateCameraWarp(page);
+    std::optional<QRectF> preferred_crop = std::nullopt;
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    if (m_last_preview_crop_rect_norm.isValid() && m_last_preview_crop_rect_norm != unit)
+        preferred_crop = m_last_preview_crop_rect_norm;
 
-    //Auto-crop: store normalized crop rect on page
-    if (m_crop_mode == ScanControlPanel::CropAuto)
-    {
-        //Detect crop rect on the displayed image
-        const QImage display = page.currentImage();
-        const QRectF crop_norm = detectAutoCropRectNorm(display);
-        if (crop_norm != QRectF(0.0, 0.0, 1.0, 1.0))
-        {
-            page.setCropRect(crop_norm);
-            page.setAutoCropApplied(true);
-            autocrop_was_applied = true;
-
-            if (m_control_panel)
-                m_control_panel->setAutoCropWarning(QString(), false);
-        }
-        else
-        {
-            if (m_control_panel)
-                m_control_panel->setAutoCropWarning(tr("No border detected"), true);
-            statusBar()->showMessage(tr("Auto-crop: no border detected"), 3500);
-        }
-    }
-
+    const bool autocrop_was_applied = applyAutoCrop(page, preferred_crop);
     page.setAutoCropApplied(autocrop_was_applied);
 
     //Thumbnails and selection state
@@ -524,7 +970,7 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     selectPage(target_index);
 
     //Preview uses full image plus crop overlay
-    showPreviewWithCrop(page.currentImage(), page.cropRect());
+    showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
 
     //Show page list (2+ pages)
     if (m_document->pageCount() >= 2)
@@ -586,7 +1032,7 @@ MainWindow::onScanComplete()
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
     if (m_act_scan) m_act_scan->setEnabled(true);
-    if (m_act_preview) m_act_preview->setEnabled(true);
+    setPreviewActionIdle();
 
     updateStatusBar();
 }
@@ -605,7 +1051,7 @@ MainWindow::onScanCanceled()
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
     if (m_act_scan) m_act_scan->setEnabled(true);
-    if (m_act_preview) m_act_preview->setEnabled(true);
+    setPreviewActionIdle();
 
     updateStatusBar();
 }
@@ -626,12 +1072,7 @@ MainWindow::onScanError(const QString &error)
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
     if (m_act_scan) m_act_scan->setEnabled(true);
-    if (m_act_preview)
-    {
-        m_act_preview->setEnabled(true);
-        m_act_preview->setChecked(false);
-        m_act_preview->setText(tr("&Preview"));
-    }
+    setPreviewActionIdle();
 
     updateStatusBar();
 }
@@ -663,13 +1104,16 @@ MainWindow::onPageSelected(int index)
         ScannedPage &page = m_document->page(index);
         m_current_page_index = index;
 
-        //Ensure displayed image matches current crop mode
-        updateCameraWarp(page);
+        if (m_crop_mode == ScanControlPanel::CropAuto && page.isCameraInput() && !page.hasCameraDocument())
+        {
+            const bool ok = applyCameraAutoCrop(page);
+            page.setAutoCropApplied(ok);
+        }
         const QImage img = page.currentImage();
         if (img.isNull())
             m_preview->showPlaceholder();
         else
-            showPreviewWithCrop(img, page.cropRect());
+            showPreviewWithCrop(img, cropOverlayRectForPage(page));
 
         updatePageStatusLabel();
     }
@@ -730,150 +1174,51 @@ MainWindow::onRotateRightRequested()
 void
 MainWindow::onNextCropRequested()
 {
-    //Cycle through border detection candidates
-    //TODO do not expect this to work, it's experimental
-    if (!m_preview || !m_border_detector)
+    //Cycle auto-crop sensitivity levels and re-run detection
+    if (!m_preview || !m_scan_crop_detector || m_crop_mode != ScanControlPanel::CropAuto)
         return;
 
-    const QRectF unit(0.0, 0.0, 1.0, 1.0);
-    const qreal eps = 0.002;
+    m_auto_crop_tuning_level = nextAutoCropTuningLevel();
+    applyAutoCropTuningLevel(m_auto_crop_tuning_level);
+    if (m_control_panel)
+        m_control_panel->setAutoCropSensitivityLevel(m_auto_crop_tuning_level, 3);
 
     const bool have_page = m_document && m_page_list
         && m_current_page_index >= 0
         && m_current_page_index < m_document->pageCount();
 
-    auto approxEqual = [eps](const QRectF &a, const QRectF &b) -> bool
-    {
-        return qAbs(a.x() - b.x()) <= eps
-            && qAbs(a.y() - b.y()) <= eps
-            && qAbs(a.width() - b.width()) <= eps
-            && qAbs(a.height() - b.height()) <= eps;
-    };
-
-    //Pick display image and crop
-    QImage display;
-    QRectF current = unit;
-
-    ScannedPage *page_ptr = nullptr;
     if (have_page)
     {
-        page_ptr = &m_document->page(m_current_page_index);
-        display = page_ptr->currentImage();
-        current = page_ptr->cropRect();
-    }
-    else
-    {
-        display = m_last_preview_image;
-        current = m_last_preview_crop_rect_norm.isValid() ? m_last_preview_crop_rect_norm : unit;
-    }
-
-    if (display.isNull())
-    {
-        statusBar()->showMessage(tr("No image available"), 2500);
-        return;
-    }
-
-    //Run border detection and map candidates
-    const BorderDetector::ContentBounds r = m_border_detector->detectBorders(display);
-    if (r.candidates.isEmpty())
-    {
-        if (page_ptr)
+        ScannedPage &page = m_document->page(m_current_page_index);
+        if (!page.isCameraInput())
         {
-            page_ptr->setCropRect(unit);
-            page_ptr->setAutoCropApplied(false);
-            showPreviewWithCrop(display, page_ptr->cropRect());
+            std::optional<QRectF> preferred = std::nullopt;
+            const QRectF unit(0.0, 0.0, 1.0, 1.0);
+            if (page.cropRect().isValid() && page.cropRect() != unit)
+                preferred = page.cropRect();
+
+            const bool ok = applyAutoCrop(page, preferred);
+            page.setAutoCropApplied(ok);
+            showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
             m_page_list->refresh();
         }
-        else
-        {
-            m_last_preview_crop_rect_norm = unit;
-            showPreviewWithCrop(display, unit);
-        }
-
-        if (m_control_panel)
-        {
-            m_control_panel->setAutoCropWarning(tr("No border detected"), true);
-        }
-        statusBar()->showMessage(tr("No border detected"), 2500);
-        return;
     }
-
-    //Convert candidates to normalized rects
-    QVector<QRectF> cand_norm;
-    cand_norm.reserve(r.candidates.size());
-    const QRect full = display.rect();
-    for (const QRect &c : r.candidates)
+    else if (!m_last_preview_image.isNull())
     {
-        const QRect crop = c.intersected(full);
-        if (!crop.isValid() || crop.isNull() || crop == full)
-            continue;
+        std::optional<QPointF> hint = std::nullopt;
+        const QRectF unit(0.0, 0.0, 1.0, 1.0);
+        if (m_last_preview_crop_rect_norm.isValid() && m_last_preview_crop_rect_norm != unit)
+            hint = m_last_preview_crop_rect_norm.center();
 
-        QRectF norm;
-        norm.setX((qreal)crop.x() / (qreal)display.width());
-        norm.setY((qreal)crop.y() / (qreal)display.height());
-        norm.setWidth((qreal)crop.width() / (qreal)display.width());
-        norm.setHeight((qreal)crop.height() / (qreal)display.height());
-        norm = norm.intersected(unit);
-        if (!norm.isValid() || norm.isNull() || norm == unit)
-            continue;
+        QRectF crop_norm = detectAutoCropRectNorm(m_last_preview_image, hint);
+        if (crop_norm == unit && m_last_preview_crop_rect_norm.isValid() && m_last_preview_crop_rect_norm != unit)
+            crop_norm = m_last_preview_crop_rect_norm;
 
-        bool dup = false;
-        for (const QRectF &ex : cand_norm)
-        {
-            if (approxEqual(ex, norm))
-            {
-                dup = true;
-                break;
-            }
-        }
-        if (!dup)
-            cand_norm.push_back(norm);
+        m_last_preview_crop_rect_norm = crop_norm;
+        showPreviewWithCrop(m_last_preview_image, crop_norm);
     }
 
-    const bool can_cycle = (cand_norm.size() >= 2);
-
-    if (!can_cycle)
-    {
-        statusBar()->showMessage(tr("No alternate crop candidates"), 2500);
-        return;
-    }
-
-    //Find current candidate and cycle to next
-    int idx = -1;
-    for (int i = 0; i < cand_norm.size(); i++)
-    {
-        if (approxEqual(cand_norm[i], current))
-        {
-            idx = i;
-            break;
-        }
-    }
-
-    const int next = (idx < 0) ? 0 : ((idx + 1) % cand_norm.size());
-    const QRectF next_rect = cand_norm[next];
-    if (approxEqual(next_rect, current))
-    {
-        statusBar()->showMessage(tr("No alternate crop candidates"), 2500);
-        return;
-    }
-
-    if (page_ptr)
-    {
-        page_ptr->setCropRect(next_rect);
-        page_ptr->setAutoCropApplied(false);
-        showPreviewWithCrop(display, page_ptr->cropRect());
-        m_page_list->refresh();
-    }
-    else
-    {
-        m_last_preview_crop_rect_norm = next_rect;
-        showPreviewWithCrop(display, next_rect);
-    }
-
-    if (m_control_panel)
-        m_control_panel->setAutoCropWarning(QString(), false);
-
-    statusBar()->showMessage(tr("Crop candidate %1/%2").arg(next + 1).arg(cand_norm.size()), 2500);
+    statusBar()->showMessage(tr("Auto-crop sensitivity level %1").arg(m_auto_crop_tuning_level + 1), 2200);
 }
 
 void
@@ -890,6 +1235,12 @@ MainWindow::onCropModeChanged(int mode)
     //Clear previous crop warning
     if (m_control_panel)
         m_control_panel->setAutoCropWarning(QString(), false);
+
+    //Reset auto-crop sensitivity whenever crop mode changes
+    m_auto_crop_tuning_level = 0;
+    applyAutoCropTuningLevel(m_auto_crop_tuning_level);
+    if (m_control_panel)
+        m_control_panel->setAutoCropSensitivityLevel(m_auto_crop_tuning_level, 3);
 
     //Camera sources: Auto vs Off only
     if (m_scan_source && m_scan_source->capabilities().hasLivePreview() && m_crop_mode == ScanControlPanel::CropManual)
@@ -947,6 +1298,14 @@ MainWindow::onCropModeChanged(int mode)
 
             if (m_crop_mode == ScanControlPanel::CropAuto)
             {
+                if (m_scan_source && m_scan_source->capabilities().hasLivePreview())
+                {
+                    m_last_preview_crop_rect_norm = unit;
+                    showPreviewWithCrop(m_last_preview_image, unit);
+                    statusBar()->showMessage(tr("Auto-crop will apply after capture"), 2000);
+                    return;
+                }
+
                 const QRectF crop_norm = detectAutoCropRectNorm(m_last_preview_image);
                 m_last_preview_crop_rect_norm = crop_norm;
                 showPreviewWithCrop(m_last_preview_image, crop_norm);
@@ -971,7 +1330,6 @@ MainWindow::onCropModeChanged(int mode)
 
     //Load display image used for crop computation/overlay
     ScannedPage &page = m_document->page(m_current_page_index);
-    updateCameraWarp(page);
     const QImage display = page.currentImage();
     if (display.isNull())
         return;
@@ -981,7 +1339,7 @@ MainWindow::onCropModeChanged(int mode)
         //Crop off: reset to full image
         page.setCropRect(QRectF(0.0, 0.0, 1.0, 1.0));
         page.setAutoCropApplied(false);
-        showPreviewWithCrop(display, page.cropRect());
+        showPreviewWithCrop(display, cropOverlayRectForPage(page));
         m_page_list->refresh();
         statusBar()->showMessage(tr("Crop disabled"), 2000);
         return;
@@ -989,630 +1347,72 @@ MainWindow::onCropModeChanged(int mode)
 
     if (m_crop_mode == ScanControlPanel::CropAuto)
     {
-        //Auto mode: detect border and apply crop rect
-        //detectAutoCropRectNorm returns full rect when no border is found
-        const QRectF crop_norm = detectAutoCropRectNorm(display);
-        if (crop_norm != QRectF(0.0, 0.0, 1.0, 1.0))
-        {
-            page.setCropRect(crop_norm);
-            page.setAutoCropApplied(true);
-            showPreviewWithCrop(display, page.cropRect());
-            m_page_list->refresh();
-            statusBar()->showMessage(tr("Auto-crop applied"), 2000);
-            return;
-        }
+        std::optional<QRectF> preferred = std::nullopt;
+        const QRectF unit(0.0, 0.0, 1.0, 1.0);
+        if (page.cropRect().isValid() && page.cropRect() != unit)
+            preferred = page.cropRect();
 
-        //Auto mode fallback: reset to full image and show warning
-        page.setCropRect(QRectF(0.0, 0.0, 1.0, 1.0));
-        page.setAutoCropApplied(false);
-        showPreviewWithCrop(display, page.cropRect());
+        const bool ok = applyAutoCrop(page, preferred);
+        page.setAutoCropApplied(ok);
+        showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
         m_page_list->refresh();
-        if (m_control_panel)
-            m_control_panel->setAutoCropWarning(tr("No border detected"), true);
-        statusBar()->showMessage(tr("Auto-crop: no border detected"), 3500);
+        statusBar()->showMessage(ok ? tr("Auto-crop applied") : tr("Auto-crop updated"), 2000);
         return;
     }
 
     //Manual mode: keep current crop rect
-    showPreviewWithCrop(display, page.cropRect());
+    showPreviewWithCrop(display, cropOverlayRectForPage(page));
     m_page_list->refresh();
     statusBar()->showMessage(tr("Manual crop"), 2000);
 }
 
 void
-MainWindow::onAdfModeChanged(bool enabled)
+MainWindow::applyAutoCropTuningLevel(int level)
 {
-    //Disable preview button when ADF is enabled
-    if (!m_act_preview)
+    if (!m_scan_crop_detector)
         return;
 
-    if (enabled && m_scan_source && m_scan_source->isPreviewActive())
+    ScanCropDetector::Config cfg = m_auto_crop_base_config;
+
+    if (level == 1)
     {
-        m_scan_source->stopPreview();
-        m_act_preview->setChecked(false);
-        m_act_preview->setText(tr("&Preview"));
+        cfg.confident_threshold = qMax(6, cfg.confident_threshold - 2);
+        cfg.min_content_pixels = qMax(2, cfg.min_content_pixels - 1);
+        cfg.min_content_ratio = qMax(0.03, cfg.min_content_ratio * 0.8);
+    }
+    else if (level >= 2)
+    {
+        cfg.confident_threshold = qMax(4, cfg.confident_threshold - 4);
+        cfg.min_content_pixels = qMax(2, cfg.min_content_pixels - 1);
+        cfg.min_content_ratio = qMax(0.02, cfg.min_content_ratio * 0.6);
     }
 
-    m_act_preview->setEnabled(!enabled);
+    m_scan_crop_detector->setConfig(cfg);
 }
 
-void
-MainWindow::onPreviewFrameReady(const QImage &image)
+int
+MainWindow::nextAutoCropTuningLevel() const
 {
-    m_last_preview_image = image;
-
-    //Preview frame -> optional overlay
-    if (m_scan_source && m_scan_source->isPreviewActive())
-    {
-        if (m_crop_mode == ScanControlPanel::CropAuto)
-        {
-            //Auto-crop hint on preview frame
-            const QRectF crop_norm = detectAutoCropRectNorm(image);
-            m_last_preview_crop_rect_norm = crop_norm;
-            showPreviewWithCrop(image, crop_norm);
-        }
-        else
-        {
-            const QRectF unit(0.0, 0.0, 1.0, 1.0);
-            const QRectF crop_norm = m_last_preview_crop_rect_norm.isValid() ? m_last_preview_crop_rect_norm : unit;
-            showPreviewWithCrop(image, crop_norm);
-        }
-    }
-    else
-    {
-        //Preview completed
-        if (m_crop_mode == ScanControlPanel::CropAuto)
-        {
-            const QRectF crop_norm = detectAutoCropRectNorm(image);
-            m_last_preview_crop_rect_norm = crop_norm;
-            showPreviewWithCrop(image, crop_norm);
-        }
-        else
-        {
-            const QRectF unit(0.0, 0.0, 1.0, 1.0);
-            const QRectF crop_norm = m_last_preview_crop_rect_norm.isValid() ? m_last_preview_crop_rect_norm : unit;
-            showPreviewWithCrop(image, crop_norm);
-        }
-        m_act_preview->setEnabled(true);
-        m_act_preview->setChecked(false);
-        m_act_preview->setText(tr("&Preview"));
-
-        //Update size label based on preview settings (preview uses auto area)
-        if (m_size_status_label)
-        {
-            QStringList parts;
-            QString area = tr("N/A");
-            if (m_scan_source && m_scan_source->capabilities().supports_scan_settings)
-                area = tr("Auto");
-            parts << tr("Area: %1").arg(area);
-
-            QString doc = tr("N/A");
-            if (m_scan_source)
-            {
-                const ScanSource::ReportedDocumentSize rep = m_scan_source->reportedDocumentSize();
-                if (rep.valid && !rep.mm_size.isEmpty())
-                {
-                    if (!rep.paper_name.isEmpty())
-                        doc = tr("%1 (reported) %2").arg(rep.paper_name, formatMmCompact(rep.mm_size));
-                    else
-                        doc = tr("%1 (reported)").arg(formatMmCompact(rep.mm_size));
-                }
-            }
-            parts << tr("Doc: %1").arg(doc);
-            parts << tr("Img: %1").arg(formatPx(image.size()));
-            m_size_status_label->setText(parts.join(tr(" · ")));
-        }
-
-        statusBar()->showMessage(tr("Preview ready"), 3000);
-        updatePageStatusLabel();
-    }
+    return (m_auto_crop_tuning_level + 1) % 3;
 }
 
-void
-MainWindow::onPreviewClicked()
-{
-    if (!m_scan_source)
-        return;
-
-    ScanCapabilities caps = m_scan_source->capabilities();
-
-    //Video input (camera/mobile)
-    if (caps.hasLivePreview())
-    {
-        //Toggle live preview stream
-        if (m_scan_source->isPreviewActive())
-        {
-            m_scan_source->stopPreview();
-            m_act_preview->setText(tr("&Preview"));
-            m_act_preview->setChecked(false);
-            statusBar()->showMessage(tr("Preview stopped"));
-        }
-        else
-        {
-            if (m_scan_source->startPreview())
-            {
-                m_act_preview->setText(tr("Stop &Preview"));
-                m_act_preview->setChecked(true);
-                statusBar()->showMessage(tr("Preview started"));
-            }
-            else
-            {
-                m_act_preview->setChecked(false);
-                QMessageBox::warning(this, tr("Preview Failed"),
-                    tr("Failed to start live preview. The camera may be in use by another application."));
-                statusBar()->showMessage(tr("Preview failed"), 3000);
-            }
-        }
-    }
-    //Photo input (scanner)
-    else if (caps.preview_mode == PreviewMode::SingleImage)
-    {
-        //Trigger async preview scan
-        statusBar()->showMessage(tr("Requesting preview..."));
-
-        m_preview->showPlaceholder();
-
-        if (m_scan_source->startPreview())
-        {
-            //Preview image will arrive via previewFrameReady signal
-            m_act_preview->setChecked(false);
-            m_act_preview->setText(tr("&Preview"));
-            m_act_preview->setEnabled(false);
-        }
-        else
-        {
-            m_act_preview->setChecked(false);
-            m_act_preview->setText(tr("&Preview"));
-            QMessageBox::warning(this, tr("Preview Failed"),
-                tr("Failed to start preview scan."));
-            statusBar()->showMessage(tr("Preview not available"), 3000);
-        }
-    }
-}
-
-void
-MainWindow::setupUi()
-{
-    //Create 3-pane splitter
-    m_splitter = new QSplitter(Qt::Horizontal);
-
-    //Create page list widget
-    m_page_list = new PageListWidget(m_document);
-    connect(m_page_list, SIGNAL(pageSelected(int)),
-            this, SLOT(onPageSelected(int)));
-    connect(m_page_list, SIGNAL(deletePageRequested(int)),
-            this, SLOT(onDeletePageRequested(int)));
-
-    //Create preview widget
-    m_preview = new ScanPreviewWidget;
-        connect(m_preview, SIGNAL(cropRectEdited(const QRectF&)),
-            this, SLOT(onPreviewCropRectEdited(const QRectF&)));
-
-    //Create control panel
-    m_control_panel = new ScanControlPanel;
-    if (m_scan_source)
-    {
-        m_control_panel->setCapabilities(m_scan_source->capabilities());
-
-        //Default crop mode: Auto for scanners, Off for live-stream sources
-        const bool is_scanner = !m_scan_source->capabilities().hasLivePreview();
-        ScanControlPanel::CropMode initial = is_scanner ? ScanControlPanel::CropAuto : ScanControlPanel::CropOff;
-        if (is_scanner)
-        {
-            ProfileSettings *settings = ProfileSettings::useDefaultProfile();
-            if (settings)
-            {
-                const QVariant v = settings->variant("ui.crop_mode.scanner");
-                if (v.isValid())
-                {
-                    const int raw = v.toInt();
-                    if (raw == (int)ScanControlPanel::CropOff || raw == (int)ScanControlPanel::CropAuto)
-                        initial = (ScanControlPanel::CropMode)raw;
-                }
-            }
-        }
-
-        m_crop_mode = initial;
-        m_control_panel->setCropMode(m_crop_mode);
-    }
-    connect(m_control_panel, SIGNAL(rotateLeftRequested()),
-            this, SLOT(onRotateLeftRequested()));
-    connect(m_control_panel, SIGNAL(rotateRightRequested()),
-            this, SLOT(onRotateRightRequested()));
-        connect(m_control_panel, SIGNAL(cropModeChanged(int)),
-            this, SLOT(onCropModeChanged(int)));
-        connect(m_control_panel, SIGNAL(nextCropRequested()),
-            this, SLOT(onNextCropRequested()));
-    connect(m_control_panel, SIGNAL(adfModeChanged(bool)),
-            this, SLOT(onAdfModeChanged(bool)));
-
-    //Add widgets to splitter
-    m_splitter->addWidget(m_page_list);
-    m_splitter->addWidget(m_preview);
-    m_splitter->addWidget(m_control_panel);
-
-    //Set initial splitter sizes
-    QList<int> sizes;
-    sizes << 0 << 800 << 250;
-    m_splitter->setSizes(sizes);
-
-    //Set minimum widths
-    m_page_list->setMinimumWidth(0);
-    m_preview->setMinimumWidth(400);
-    m_control_panel->setMinimumWidth(220);
-    m_control_panel->setMaximumWidth(350);
-
-    setCentralWidget(m_splitter);
-
-    //Create status bar
-    m_status_bar = statusBar();
-
-    //Create scanner status label and document size label for status bar
-    m_scanner_status_label = new QLabel;
-    m_status_bar->addWidget(m_scanner_status_label, 1);
-
-    //Create current page label for status bar (right side)
-    m_page_status_label = new QLabel;
-    m_status_bar->addPermanentWidget(m_page_status_label);
-
-    //Create document size label for status bar
-    m_size_status_label = new QLabel(tr("Area: N/A · Doc: N/A · Img: N/A"));
-    m_status_bar->addPermanentWidget(m_size_status_label);
-
-    updatePageStatusLabel();
-}
-
-void
-MainWindow::createActions()
-{
-    m_act_preview = new QAction(tr("&Preview"), this);
-    m_act_preview->setStatusTip(tr("Start preview"));
-    m_act_preview->setCheckable(true);  //Makes button appear pressed when checked
-    connect(m_act_preview, SIGNAL(triggered()), this, SLOT(onPreviewClicked()));
-
-    m_act_scan = new QAction(tr("&Scan"), this);
-    m_act_scan->setStatusTip(tr("Scan"));
-    connect(m_act_scan, SIGNAL(triggered()), this, SLOT(onScanClicked()));
-
-    m_act_cancel = new QAction(tr("&Cancel"), this);
-    m_act_cancel->setStatusTip(tr("Cancel current scan"));
-    m_act_cancel->setEnabled(false);
-    connect(m_act_cancel, &QAction::triggered, this, [this]()
-    {
-        if (m_scan_source)
-            m_scan_source->cancelScan();
-    });
-
-    //Disable preview and scan if no source
-    if (!m_scan_source)
-    {
-        m_act_preview->setEnabled(false);
-        m_act_scan->setEnabled(false);
-        m_act_cancel->setEnabled(false);
-    }
-
-    m_act_save = new QAction(tr("S&ave"), this);
-    m_act_save->setShortcut(QKeySequence::Save);
-    m_act_save->setStatusTip(tr("Save scanned document"));
-    connect(m_act_save, SIGNAL(triggered()), this, SLOT(onSaveClicked()));
-
-    m_act_quit = new QAction(tr("&Quit"), this);
-    m_act_quit->setShortcut(QKeySequence::Quit);
-    m_act_quit->setStatusTip(tr("Exit application"));
-    connect(m_act_quit, SIGNAL(triggered()), this, SLOT(onQuitClicked()));
-}
-
-void
-MainWindow::createToolbar()
-{
-    m_toolbar = addToolBar(tr("Main Toolbar"));
-    m_toolbar->addAction(m_act_preview);
-    m_toolbar->addAction(m_act_scan);
-    m_toolbar->addAction(m_act_cancel);
-    m_toolbar->addAction(m_act_save);
-    m_toolbar->addSeparator();
-    m_toolbar->addAction(m_act_quit);
-
-    QWidget *spacer = new QWidget(this);
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_toolbar->addWidget(spacer);
-
-    QWidget *branding_widget = new QWidget(this);
-    QVBoxLayout *branding_layout = new QVBoxLayout(branding_widget);
-    branding_layout->setContentsMargins(0, 0, 0, 0);
-    branding_layout->setSpacing(0);
-
-    m_branding_label = new QLabel(tr("QSCAN"), branding_widget);
-    m_branding_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    QFont qscan_font = m_branding_label->font();
-    qscan_font.setItalic(true);
-    qscan_font.setBold(true);
-    if (qscan_font.pointSize() > 0)
-        qscan_font.setPointSize(qscan_font.pointSize() + 2);
-    m_branding_label->setFont(qscan_font);
-
-    QLabel *by_label = new QLabel(tr("by c0xc@PingIT"), branding_widget);
-    by_label->setAlignment(Qt::AlignRight | Qt::AlignTop);
-    QFont by_font = by_label->font();
-    if (by_font.pointSize() > 0)
-        by_font.setPointSize(qMax(1, by_font.pointSize() - 1));
-    by_label->setFont(by_font);
-    by_label->setEnabled(false);
-
-    branding_layout->addWidget(m_branding_label);
-    branding_layout->addWidget(by_label);
-    m_toolbar->addWidget(branding_widget);
-}
-
-void
-MainWindow::updateStatusBar()
-{
-    const QString text = m_scan_source
-        ? tr("Ready - %1").arg(m_scan_source->deviceDescription())
-        : tr("No scanner connected");
-
-    if (m_scanner_status_label)
-        m_scanner_status_label->setText(text);
-    else
-        statusBar()->showMessage(text);
-
-    updatePageStatusLabel();
-}
-
-void
-MainWindow::updatePageStatusLabel()
-{
-    if (!m_page_status_label)
-        return;
-
-    const int total = m_document ? m_document->pageCount() : 0;
-    if (total <= 0)
-    {
-        m_page_status_label->setText(QString());
-        return;
-    }
-
-    int current = m_current_page_index;
-    if (current < 0 || current >= total)
-        current = 0;
-
-    m_page_status_label->setText(tr("Page %1/%2").arg(current + 1).arg(total));
-}
-
-void
-MainWindow::selectPage(int index)
-{
-    //Validate inputs
-    if (!m_document)
-        return;
-
-    if (index < 0 || index >= m_document->pageCount())
-        return;
-
-    //Update selection and status
-    m_current_page_index = index;
-    if (m_page_list)
-        m_page_list->selectPageIndex(index);
-
-    updatePageStatusLabel();
-}
-
-void
-MainWindow::removePendingBlankPage(int index)
-{
-    if (!m_document)
-        return;
-    if (index < 0 || index >= m_document->pageCount())
-        return;
-
-    const ScannedPage &page = m_document->page(index);
-    if (!page.rawImage().isNull())
-        return;
-
-    //Only remove trailing blank pages to avoid shifting earlier indices unexpectedly
-    if (index != (m_document->pageCount() - 1))
-        return;
-
-    m_document->removePage(index);
-    m_page_list->refresh();
-
-    if (m_document->pageCount() <= 1)
-        hidePageList();
-
-    if (m_document->pageCount() == 0)
-    {
-        m_current_page_index = -1;
-        m_preview->showPlaceholder();
-    }
-    else
-    {
-        selectPage(qBound(0, m_current_page_index, m_document->pageCount() - 1));
-    }
-
-    updatePageStatusLabel();
-}
-
-QString
-MainWindow::getSaveFileName()
-{
-    QString filter;
-    QString default_filter;
-
-    //Smart defaults based on page count
-    if (m_document->pageCount() > 1)
-    {
-        //Multiple pages: default PDF
-        filter = tr("PDF Files (*.pdf);;JPEG Images (*.jpg *.jpeg)");
-        default_filter = tr("PDF Files (*.pdf)");
-    }
-    else
-    {
-        //Single page: default JPG
-        filter = tr("JPEG Images (*.jpg *.jpeg);;PDF Files (*.pdf)");
-        default_filter = tr("JPEG Images (*.jpg *.jpeg)");
-    }
-
-    return QFileDialog::getSaveFileName(this, tr("Save Document"), QString(), filter, &default_filter);
-}
-
-void
-MainWindow::showPageList()
-{
-    //Expand page list
-    QList<int> sizes = m_splitter->sizes();
-    if (sizes[0] == 0)
-    {
-        //If hidden, show page list
-        sizes[0] = 180;  //Page list width
-        sizes[1] = sizes[1] - 180;  //Reduce preview width
-        m_splitter->setSizes(sizes);
-    }
-}
-
-void
-MainWindow::hidePageList()
-{
-    //Collapse page list
-    QList<int> sizes = m_splitter->sizes();
-    if (sizes[0] > 0)
-    {
-        sizes[1] = sizes[1] + sizes[0];  //Give width back to preview
-        sizes[0] = 0;  //Hide page list
-        m_splitter->setSizes(sizes);
-    }
-}
-
-void
-MainWindow::applyRotation(int degrees)
-{
-    //Choose page index
-    int current_index = m_page_list->selectedPageIndex();
-    if (current_index < 0)
-    {
-        //Rotate only page when single
-        if (m_document->pageCount() == 1)
-        {
-            current_index = 0;
-        }
-        else
-        {
-            statusBar()->showMessage(tr("No page selected"), 2000);
-            return;
-        }
-    }
-
-    //Apply rotation and reset crop
-    if (current_index >= 0 && current_index < m_document->pageCount())
-    {
-        ScannedPage &page = m_document->page(current_index);
-        int new_rotation = (page.rotation() + degrees) % 360;
-        if (new_rotation < 0) new_rotation += 360;
-        page.setRotation(new_rotation);
-
-        //Reset crop after rotation
-        page.setCropRect(QRectF(0.0, 0.0, 1.0, 1.0));
-        page.setAutoCropApplied(false);
-
-        if (m_crop_mode == ScanControlPanel::CropAuto)
-        {
-            //Auto-crop hint for new rotation
-            const QRectF crop_norm = detectAutoCropRectNorm(page.currentImage());
-            if (crop_norm != QRectF(0.0, 0.0, 1.0, 1.0))
-            {
-                page.setCropRect(crop_norm);
-                page.setAutoCropApplied(true);
-                if (m_control_panel)
-                    m_control_panel->setAutoCropWarning(QString(), false);
-            }
-            else
-            {
-                if (m_control_panel)
-                    m_control_panel->setAutoCropWarning(tr("No border detected"), true);
-            }
-        }
-
-        //Update preview and thumbnails
-        showPreviewWithCrop(page.currentImage(), page.cropRect());
-
-        //Update thumbnail
-        m_page_list->refresh();
-
-        statusBar()->showMessage(tr("Page rotated"), 2000);
-    }
-}
-
-void
-MainWindow::onPreviewCropRectEdited(const QRectF &normalized_rect)
-{
-    //Manual crop edit from preview overlay
-    const QRectF unit(0.0, 0.0, 1.0, 1.0);
-    m_last_preview_crop_rect_norm = normalized_rect.isValid() ? normalized_rect : unit;
-
-    if (m_document && m_page_list && m_current_page_index >= 0 && m_current_page_index < m_document->pageCount())
-    {
-        ScannedPage &page = m_document->page(m_current_page_index);
-        if (!page.rawImage().isNull())
-        {
-            page.setCropRect(normalized_rect);
-            page.setAutoCropApplied(false);
-        }
-    }
-
-    //Manual edit while in Auto switches to Manual mode
-    if (m_crop_mode == ScanControlPanel::CropAuto)
-    {
-        if (m_control_panel)
-        {
-            m_control_panel->setAutoCropWarning(QString(), false);
-            m_control_panel->setCropMode(ScanControlPanel::CropManual);
-        }
-        m_crop_mode = ScanControlPanel::CropManual;
-        statusBar()->showMessage(tr("Switched to Manual crop"), 2500);
-    }
-    if (m_page_list)
-        m_page_list->refresh();
-}
-
+//==============================================================================
+// Detect auto-crop rectangle with optional hint
+//==============================================================================
 QRectF
-MainWindow::detectAutoCropRectNorm(const QImage &image) const
+MainWindow::detectAutoCropRectNorm(const QImage &image, const std::optional<QPointF> &hint) const
 {
-    //Map content bounds to normalized rect
-    if (!m_border_detector)
+    if (!m_scan_crop_detector)
         return QRectF(0.0, 0.0, 1.0, 1.0);
 
     if (image.isNull() || image.width() <= 0 || image.height() <= 0)
         return QRectF(0.0, 0.0, 1.0, 1.0);
 
-    const QRect full = image.rect();
-    const BorderDetector::ContentBounds r = m_border_detector->detectBorders(image);
+    const ScanCropDetector::DetectionResult r = m_scan_crop_detector->detectBorders(image, hint);
     if (!r.confident)
         return QRectF(0.0, 0.0, 1.0, 1.0);
 
-    //Detect content bounds in pixels
-    QRect crop = r.best.intersected(full);
-    if (!crop.isValid() || crop.isNull() || crop == full)
-        return QRectF(0.0, 0.0, 1.0, 1.0);
-
-    const int trim_l = crop.left();
-    const int trim_t = crop.top();
-    const int trim_r = full.right() - crop.right();
-    const int trim_b = full.bottom() - crop.bottom();
-    //Ignore tiny trims
-    if (trim_l <= 2 && trim_t <= 2 && trim_r <= 2 && trim_b <= 2)
-        return QRectF(0.0, 0.0, 1.0, 1.0);
-
-    QRectF norm;
-    norm.setX((qreal)crop.x() / (qreal)image.width());
-    norm.setY((qreal)crop.y() / (qreal)image.height());
-    norm.setWidth((qreal)crop.width() / (qreal)image.width());
-    norm.setHeight((qreal)crop.height() / (qreal)image.height());
-
-    const QRectF unit(0.0, 0.0, 1.0, 1.0);
-    norm = norm.intersected(unit);
-    if (!norm.isValid() || norm.isNull())
-        return QRectF(0.0, 0.0, 1.0, 1.0);
-
-    return norm;
+    return ScanCropDetector::toNormalized(r.best, image);
 }
 
 void
@@ -1636,4 +1436,74 @@ MainWindow::showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_nor
     //Enable crop overlay for manual edits
     m_preview->setCropOverlayEnabled(overlay_enabled);
     m_preview->setCropRectNormalized(overlay_enabled ? crop_rect_norm : QRectF(0.0, 0.0, 1.0, 1.0));
+}
+
+void
+MainWindow::onPreviewHintPointClicked(const QPointF &normalized_pos)
+{
+    if (!m_scan_crop_detector || !m_preview)
+        return;
+
+    if (m_crop_mode != ScanControlPanel::CropAuto)
+    {
+        statusBar()->showMessage(tr("Hint is available in Auto crop mode"), 2500);
+        return;
+    }
+
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    const bool have_page = m_document
+        && m_current_page_index >= 0
+        && m_current_page_index < m_document->pageCount();
+
+    QImage display;
+    ScannedPage *page_ptr = 0;
+
+    if (have_page)
+    {
+        page_ptr = &m_document->page(m_current_page_index);
+        if (page_ptr->isCameraInput())
+        {
+            statusBar()->showMessage(tr("Hint not available for camera input"), 2500);
+            return;
+        }
+        display = page_ptr->currentImage();
+    }
+    else
+    {
+        display = m_last_preview_image;
+    }
+
+    if (display.isNull())
+    {
+        statusBar()->showMessage(tr("No image available"), 2500);
+        return;
+    }
+
+    const QRectF crop_norm = detectAutoCropRectNorm(display, normalized_pos);
+    if (crop_norm == unit)
+    {
+        if (m_control_panel)
+            m_control_panel->setAutoCropWarning(tr("No border detected"), true);
+        statusBar()->showMessage(tr("Hinted auto-crop found no border"), 2500);
+        return;
+    }
+
+    if (page_ptr)
+    {
+        page_ptr->setCropRect(crop_norm);
+        page_ptr->setAutoCropApplied(true);
+        showPreviewWithCrop(display, crop_norm);
+        if (m_page_list)
+            m_page_list->refresh();
+    }
+    else
+    {
+        m_last_preview_crop_rect_norm = crop_norm;
+        showPreviewWithCrop(display, crop_norm);
+    }
+
+    if (m_control_panel)
+        m_control_panel->setAutoCropWarning(QString(), false);
+
+    statusBar()->showMessage(tr("Hinted auto-crop applied"), 2500);
 }
