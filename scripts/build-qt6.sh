@@ -17,6 +17,7 @@ CMAKE_FLAGS=(
     -DQSCAN_ENABLE_GSTREAMER=OFF
     -DQSCAN_ENABLE_QPDF=OFF
     -DQSCAN_ENABLE_OPENCV=OFF
+    -DQSCAN_ENABLE_TIFF=OFF
 )
 
 REBUILD_CONTAINER=false
@@ -58,6 +59,8 @@ echo "Building QScan in container: $BUILD_IMAGE"
 echo "  - QSCAN_ENABLE_GSTREAMER=OFF"
 echo "  - QSCAN_ENABLE_QPDF=OFF"
 echo "  - QSCAN_ENABLE_OPENCV=OFF"
+# "error while loading shared libraries: libtiff.so.5: cannot open shared object file: No such file or directory"
+echo "  - QSCAN_ENABLE_TIFF=OFF"
 
 PROJECT_DIR=$(pwd)
 BUILD_DIR="$PROJECT_DIR/build/minimal"

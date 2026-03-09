@@ -19,10 +19,12 @@
 ****************************************************************************/
 
 #include <QFileDialog>
+#include <QDir>
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QFont>
 #include <QLabel>
+#include <QStandardPaths>
 #include <QSizePolicy>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
@@ -58,6 +60,71 @@ formatMmCompact(const QSizeF &mm)
     return QStringLiteral("%1×%2 mm")
         .arg(mm.width(), 0, 'f', 0)
         .arg(mm.height(), 0, 'f', 0);
+}
+
+static QString
+defaultSavePath()
+{
+    QString dir;
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    if (settings)
+        dir = settings->variant("ui.last_save_dir").toString().trimmed();
+
+    if (dir.isEmpty())
+        dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (dir.isEmpty())
+        dir = QDir::homePath();
+
+    const QString base = QStringLiteral("scan_%1")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")));
+    return QDir(dir).filePath(base);
+}
+
+static QString
+suffixFromNameFilter(const QString &filter)
+{
+    if (filter.contains(QStringLiteral("*.tif"), Qt::CaseInsensitive)
+        || filter.contains(QStringLiteral("*.tiff"), Qt::CaseInsensitive))
+        return QStringLiteral("tiff");
+    if (filter.contains(QStringLiteral("*.png"), Qt::CaseInsensitive))
+        return QStringLiteral("png");
+    if (filter.contains(QStringLiteral("*.jpg"), Qt::CaseInsensitive)
+        || filter.contains(QStringLiteral("*.jpeg"), Qt::CaseInsensitive))
+        return QStringLiteral("jpg");
+    if (filter.contains(QStringLiteral("*.pdf"), Qt::CaseInsensitive))
+        return QStringLiteral("pdf");
+
+    return QString();
+}
+
+static bool
+formatFromSuffix(const QString &suffix, DocumentExporter::ExportFormat &format)
+{
+    if (suffix == QStringLiteral("pdf"))
+    {
+        format = DocumentExporter::PDF;
+        return true;
+    }
+
+    if (suffix == QStringLiteral("png"))
+    {
+        format = DocumentExporter::PNG;
+        return true;
+    }
+
+    if (suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff"))
+    {
+        format = DocumentExporter::TIFF;
+        return true;
+    }
+
+    if (suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg"))
+    {
+        format = DocumentExporter::JPG;
+        return true;
+    }
+
+    return false;
 }
 
 static ScanParameters
@@ -495,12 +562,13 @@ MainWindow::updateActionButtons()
     const bool scanning = m_scan_source && m_scan_source->isScanning();
     const bool preview_active = m_scan_source && m_scan_source->isPreviewActive();
     const bool buttons_locked = m_job_request_pending || scanning;
+    const bool adf_selected = m_control_panel && m_control_panel->getScanParameters().use_adf;
 
     if (m_act_scan)
         m_act_scan->setEnabled(!buttons_locked && !preview_active);
 
     if (m_act_preview)
-        m_act_preview->setEnabled(!buttons_locked);
+        m_act_preview->setEnabled(!buttons_locked && !adf_selected);
 }
 
 void
@@ -524,6 +592,13 @@ MainWindow::onPreviewToggled(bool checked)
     if (!m_scan_source)
     {
         setPreviewActionIdle();
+        return;
+    }
+
+    if (checked && m_control_panel && m_control_panel->getScanParameters().use_adf)
+    {
+        setPreviewActionIdle();
+        statusBar()->showMessage(tr("Preview is not available while ADF is enabled"), 3000);
         return;
     }
 
@@ -560,7 +635,12 @@ MainWindow::onPreviewToggled(bool checked)
 void
 MainWindow::onAdfModeChanged(bool enabled)
 {
-    Q_UNUSED(enabled);
+    if (enabled && m_scan_source && m_scan_source->isPreviewActive())
+    {
+        m_scan_source->stopPreview();
+        setPreviewActionIdle();
+    }
+
     updateStatusBar();
 }
 
@@ -811,12 +891,12 @@ MainWindow::cropOverlayRectForPage(const ScannedPage &page) const
 {
     const QRectF unit(0.0, 0.0, 1.0, 1.0);
 
-    if (m_crop_mode == ScanControlPanel::CropOff)
+    if (page.cropMode() == ScannedPage::CropOff)
         return unit;
 
     if (page.isCameraInput())
     {
-        if (m_crop_mode == ScanControlPanel::CropAuto && page.autoCropApplied() && page.hasCameraDocument())
+        if (page.cropMode() == ScannedPage::CropAuto && page.autoCropApplied() && page.hasCameraDocument())
             return PageRenderer::suggestedCropRectNorm(page);
         return unit;
     }
@@ -850,15 +930,21 @@ MainWindow::commitVisibleCrop()
     if (!crop.isValid() || crop.isNull())
         crop = unit;
 
-    page.setCropRect(crop);
-    page.setCropMode((m_crop_mode == ScanControlPanel::CropAuto)
-        ? ScannedPage::CropAuto
-        : (m_crop_mode == ScanControlPanel::CropManual)
-            ? ScannedPage::CropManual
-            : ScannedPage::CropOff);
-
     if (page.cropMode() == ScannedPage::CropOff)
+    {
+        page.setCropRect(unit);
         page.setAutoCropApplied(false);
+        return;
+    }
+
+    if (page.cropMode() == ScannedPage::CropAuto)
+    {
+        if (!page.cropRect().isValid() || page.cropRect().isNull())
+            page.setCropRect(crop);
+        return;
+    }
+
+    page.setCropRect(crop);
 }
 
 void
@@ -965,35 +1051,49 @@ MainWindow::onSaveClicked()
     //Commit visible crop before export
     commitVisibleCrop();
 
-    //Pick output filename
-    QString filename = QFileDialog::getSaveFileName(
-        this,
-        tr("Save Document"),
-        QString(),
-        tr("PDF Files (*.pdf);;JPEG Files (*.jpg *.jpeg)")
-    );
+    const QString pdf_filter = tr("PDF Document (*.pdf)");
+    const QString tiff_filter = tr("TIFF Document (*.tif *.tiff)");
+    const QString png_filter = tr("PNG Image (*.png)");
+    const QString jpeg_filter = tr("JPEG Image (*.jpg *.jpeg)");
+
+    QFileDialog dialog(this, tr("Save Document"), defaultSavePath());
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setFileMode(QFileDialog::AnyFile);
+    dialog.setNameFilters(QStringList() << pdf_filter << tiff_filter << png_filter << jpeg_filter);
+    dialog.selectNameFilter(pdf_filter);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    QString filename = dialog.selectedFiles().value(0);
     if (filename.isEmpty())
         return;
 
-    //Default extension
+    QFileInfo selected_info(filename);
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    if (settings)
+    {
+        settings->setVariant("ui.last_save_dir", selected_info.absolutePath());
+        settings->save();
+    }
+
+    //Resolve extension from typed suffix or selected file type
     QString suffix = QFileInfo(filename).suffix().trimmed().toLower();
     if (suffix.isEmpty())
     {
-        //Default to PDF
+        suffix = suffixFromNameFilter(dialog.selectedNameFilter());
+        if (suffix.isEmpty())
+            suffix = QStringLiteral("pdf");
+
         if (filename.endsWith(QLatin1Char('.')))
             filename.chop(1);
 
-        filename += QStringLiteral(".pdf");
-        suffix = QStringLiteral("pdf");
+        filename += QStringLiteral(".") + suffix;
     }
 
     //Select exporter module
     DocumentExporter::ExportFormat format;
-    if (suffix == QStringLiteral("pdf"))
-        format = DocumentExporter::PDF;
-    else if (suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg"))
-        format = DocumentExporter::JPG;
-    else
+    if (!formatFromSuffix(suffix, format))
     {
         QMessageBox::warning(this, tr("Save"),
             tr("Unsupported file type: %1").arg(suffix));
@@ -1007,7 +1107,7 @@ MainWindow::onSaveClicked()
 
     //Call exporter - multipage (if supported) or current page
     bool ok = false;
-    if (format == DocumentExporter::PDF)
+    if (format == DocumentExporter::PDF || format == DocumentExporter::TIFF)
     {
         ok = m_exporter->exportDocument(*m_document, filename, format);
     }

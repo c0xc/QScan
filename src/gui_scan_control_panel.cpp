@@ -70,7 +70,15 @@ ScanControlPanel::onAdfToggled(bool enabled)
 void
 ScanControlPanel::setCapabilities(const ScanCapabilities &caps)
 {
+    const ScanParameters previous_params = getScanParameters();
+
     m_capabilities = caps;
+
+    QSignalBlocker resolution_blocker(m_resolution_combo);
+    QSignalBlocker color_blocker(m_color_mode_combo);
+    QSignalBlocker page_size_blocker(m_page_size_combo);
+    QSignalBlocker adf_blocker(m_adf_checkbox);
+    QSignalBlocker duplex_blocker(m_duplex_checkbox);
 
     //Show/hide entire scan settings group based on capability
     m_scan_settings_group->setVisible(caps.supports_scan_settings);
@@ -109,6 +117,8 @@ ScanControlPanel::setCapabilities(const ScanCapabilities &caps)
             m_duplex_checkbox->setChecked(false);
         }
 
+        setScanParameters(previous_params);
+
         //Duplex only makes sense with ADF
         onAdfToggled(m_adf_checkbox->isChecked());
     }
@@ -146,6 +156,42 @@ ScanControlPanel::getScanParameters() const
     }
 
     return params;
+}
+
+void
+ScanControlPanel::setScanParameters(const ScanParameters &params)
+{
+    const int resolution_index = m_resolution_combo->findData(params.resolution);
+    if (resolution_index >= 0)
+        m_resolution_combo->setCurrentIndex(resolution_index);
+
+    int color_index = m_color_mode_combo->findText(params.color_mode);
+    if (color_index < 0 && params.color_mode == QStringLiteral("BW"))
+        color_index = m_color_mode_combo->findText(QStringLiteral("Lineart"));
+    if (color_index < 0 && params.color_mode == QStringLiteral("Lineart"))
+        color_index = m_color_mode_combo->findText(QStringLiteral("BW"));
+    if (color_index >= 0)
+        m_color_mode_combo->setCurrentIndex(color_index);
+
+    if (m_capabilities.supports_auto_feed)
+        m_adf_checkbox->setChecked(params.use_adf);
+    else
+        m_adf_checkbox->setChecked(false);
+
+    if (m_capabilities.supports_duplex)
+        m_duplex_checkbox->setChecked(params.use_duplex && m_adf_checkbox->isChecked());
+    else
+        m_duplex_checkbox->setChecked(false);
+
+    const QSizeF selected_page_size = params.auto_page_size ? QSizeF() : params.scan_area;
+    for (int i = 0; i < m_page_size_combo->count(); ++i)
+    {
+        if (m_page_size_combo->itemData(i).toSizeF() == selected_page_size)
+        {
+            m_page_size_combo->setCurrentIndex(i);
+            break;
+        }
+    }
 }
 
 void

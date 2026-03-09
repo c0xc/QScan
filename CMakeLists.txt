@@ -122,6 +122,20 @@ if(QSCAN_ENABLE_QPDF)
     endif()
 endif()
 
+# Optional libtiff support for multi-page TIFF export
+option(QSCAN_ENABLE_TIFF "Enable libtiff for multi-page TIFF export" OFF)
+if(QSCAN_ENABLE_TIFF)
+    find_package(TIFF QUIET)
+    if(TIFF_FOUND)
+        message(STATUS "TIFF enabled: multi-page TIFF export supported")
+        add_compile_definitions(HAVE_TIFF=1)
+    else()
+        message(STATUS "TIFF requested but not found: TIFF export not available")
+    endif()
+else()
+    message(STATUS "TIFF disabled: TIFF export not available")
+endif()
+
 if(QSCAN_ENABLE_GSTREAMER)
     pkg_check_modules(GSTREAMER REQUIRED gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0)
     if(GSTREAMER_FOUND)
@@ -148,6 +162,10 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/inc
     ${SANE_INCLUDE_DIRS}
 )
+
+if(TIFF_FOUND)
+    include_directories(${TIFF_INCLUDE_DIRS})
+endif()
 
 if(QSCAN_ENABLE_OPENCV)
     include_directories(${OpenCV_INCLUDE_DIRS})
@@ -245,6 +263,14 @@ else()
         $<$<BOOL:${QSCAN_HAVE_QTCAMERA}>:Qt5::Multimedia>
         ${SANE_LIBRARIES}
     )
+endif()
+
+if(TIFF_FOUND)
+    if(TARGET TIFF::TIFF)
+        target_link_libraries(qscan TIFF::TIFF)
+    else()
+        target_link_libraries(qscan ${TIFF_LIBRARIES})
+    endif()
 endif()
 
 # Link OpenCV only if enabled

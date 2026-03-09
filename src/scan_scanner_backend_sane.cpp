@@ -1572,7 +1572,8 @@ private:
                         int byte_index = x / 8;
                         int bit_index = 7 - (x % 8);
                         bool bit = (src_row[byte_index] >> bit_index) & 1;
-                        dst_row[x] = bit ? 255 : 0;
+                        //For lineart scans, set bits normally mean ink/black content
+                        dst_row[x] = bit ? 0 : 255;
                     }
                 }
             }

@@ -62,6 +62,9 @@ public:
     getScanParameters() const;
 
     void
+    setScanParameters(const ScanParameters &params);
+
+    void
     setScanControlsEnabled(bool enabled);
 
     void

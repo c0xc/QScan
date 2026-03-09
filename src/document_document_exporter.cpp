@@ -21,6 +21,7 @@
 #include "document/documentexporter.hpp"
 
 #include <QDir>
+#include <QDebug>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageWriter>
@@ -33,6 +34,10 @@
 #if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
 #include <QPageLayout>
 #include <QPageSize>
+#endif
+
+#ifdef HAVE_TIFF
+#include <tiffio.h>
 #endif
 
 #ifdef HAVE_QPDF
@@ -55,12 +60,61 @@ lowerSuffix(const QString &path)
 }
 
 static QString
+debugExportDumpDir()
+{
+    return QString::fromLocal8Bit(qgetenv("QSCAN_DEBUG_EXPORT_DUMP_DIR")).trimmed();
+}
+
+static void
+dumpPdfDebugImage(const QString &pdf_path,
+                  const QString &kind,
+                  int page_index,
+                  const QImage &image)
+{
+    const QString dump_dir_path = debugExportDumpDir();
+    if (dump_dir_path.isEmpty() || image.isNull())
+        return;
+
+    QDir dump_dir(dump_dir_path);
+    if (!dump_dir.exists() && !dump_dir.mkpath(QStringLiteral(".")))
+    {
+        qWarning().noquote()
+            << QStringLiteral("[ExportPDF] failed to create debug dump dir <%1>")
+                .arg(dump_dir_path);
+        return;
+    }
+
+    const QString base_name = QFileInfo(pdf_path).completeBaseName();
+    const QString file_name = QStringLiteral("%1_p%2_%3.png")
+        .arg(base_name)
+        .arg(page_index + 1, 2, 10, QLatin1Char('0'))
+        .arg(kind);
+    const QString out_path = dump_dir.filePath(file_name);
+    if (!image.save(out_path))
+    {
+        qWarning().noquote()
+            << QStringLiteral("[ExportPDF] failed to save debug dump <%1>")
+                .arg(out_path);
+        return;
+    }
+
+    qInfo().noquote()
+        << QStringLiteral("[ExportPDF] debug dump saved page=%1 kind=%2 path=<%3> size=%4x%5")
+            .arg(page_index)
+            .arg(kind)
+            .arg(out_path)
+            .arg(image.width())
+            .arg(image.height());
+}
+
+static QString
 formatNameForExport(DocumentExporter::ExportFormat format)
 {
     switch (format)
     {
         case DocumentExporter::JPG: return QStringLiteral("jpg");
         case DocumentExporter::PNG: return QStringLiteral("png");
+        case DocumentExporter::TIFF: return QStringLiteral("tiff");
         default: break;
     }
     return QString();
@@ -95,22 +149,35 @@ resolvePageSizeMm(const ScannedPage &page, const QImage &image, QSizeF &mm_out, 
     else if (page.scanResolutionDpi() > 0)
         dpi_out = page.scanResolutionDpi();
 
-    if (page.hasReportedDocumentSize())
+    //If the page has been cropped (has hidden export modifications),
+    //ignore the reported document size and use the actual processed image dimensions
+    //This ensures cropped pages get the correct PDF page size
+    const bool has_crop_modifications = page.hasHiddenExportModifications();
+    if (!has_crop_modifications && page.hasReportedDocumentSize())
     {
         mm_out = page.reportedDocumentSizeMm();
         if (!mm_out.isEmpty())
             return true;
     }
 
-    if (dpi_out <= 0)
-        return false;
-
     if (image.isNull() || image.width() <= 0 || image.height() <= 0)
         return false;
 
-    const qreal w_mm = (qreal)image.width() * 25.4 / (qreal)dpi_out;
-    const qreal h_mm = (qreal)image.height() * 25.4 / (qreal)dpi_out;
+    //If we have DPI, calculate physical size in mm
+    if (dpi_out > 0)
+    {
+        const qreal w_mm = (qreal)image.width() * 25.4 / (qreal)dpi_out;
+        const qreal h_mm = (qreal)image.height() * 25.4 / (qreal)dpi_out;
+        mm_out = QSizeF(w_mm, h_mm);
+        return !mm_out.isEmpty();
+    }
+
+    //Fallback: no DPI available, use image pixel dimensions as points (72 DPI assumed)
+    //Convert pixels to mm assuming 72 DPI (standard for PDF)
+    const qreal w_mm = (qreal)image.width() * 25.4 / 72.0;
+    const qreal h_mm = (qreal)image.height() * 25.4 / 72.0;
     mm_out = QSizeF(w_mm, h_mm);
+    dpi_out = 72; //Set fallback DPI
     return !mm_out.isEmpty();
 }
 
@@ -266,6 +333,9 @@ DocumentExporter::exportDocument(const Document &doc,
     if (format == PDF)
         return exportToPDF(doc, path);
 
+    if (format == TIFF)
+        return exportToTIFF(doc, path);
+
     const QString fmt = formatNameForExport(format);
     if (fmt.isEmpty())
     {
@@ -334,6 +404,14 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
         return false;
     }
 
+    const ScannedPage &first_page = doc.page(0);
+    const QImage first_image = first_page.processedImage();
+    if (first_image.isNull())
+    {
+        m_last_error = QStringLiteral("Page 1 has no image data");
+        return false;
+    }
+
     QFileInfo out_info(path);
     const QDir out_dir(out_info.absolutePath());
     if (!out_dir.exists())
@@ -357,6 +435,20 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
     writer.setCreator(creator);
     writer.setTitle(out_info.completeBaseName());
 
+    //Qt applies the first page layout only when it is set before begin()
+    //Calling setPageLayout() after begin() is only documented for the next newPage()
+    QSizeF first_page_mm;
+    int first_dpi = 0;
+    const bool have_first_page_size = resolvePageSizeMm(first_page, first_image, first_page_mm, first_dpi);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
+    if (have_first_page_size)
+    {
+        const QPageSize ps(first_page_mm, QPageSize::Millimeter);
+        const QPageLayout layout(ps, QPageLayout::Portrait, QMarginsF(0, 0, 0, 0));
+        writer.setPageLayout(layout);
+    }
+#endif
+
     QPainter painter;
     if (!painter.begin(&writer))
     {
@@ -368,7 +460,21 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
     for (int i = 0; i < doc.pageCount(); i++)
     {
         const ScannedPage &page = doc.page(i);
-        const QImage image = page.processedImage();
+        const QImage image = first ? first_image : page.processedImage();
+        qInfo().noquote()
+            << QStringLiteral("[ExportPDF] page=%1 cropMode=%2 cropRect=(%3,%4,%5,%6) raw=%7x%8 processed=%9x%10 autoApplied=%11 backend=%12")
+                .arg(i)
+                .arg((int)page.cropMode())
+                .arg(page.cropRect().x(), 0, 'f', 4)
+                .arg(page.cropRect().y(), 0, 'f', 4)
+                .arg(page.cropRect().width(), 0, 'f', 4)
+                .arg(page.cropRect().height(), 0, 'f', 4)
+                .arg(page.rawImage().width())
+                .arg(page.rawImage().height())
+                .arg(image.width())
+                .arg(image.height())
+                .arg(page.autoCropApplied() ? QStringLiteral("yes") : QStringLiteral("no"))
+                .arg(page.backendKind());
         if (image.isNull())
         {
             m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
@@ -381,7 +487,7 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
         const bool have_physical_size = resolvePageSizeMm(page, image, page_mm, dpi);
 
     #if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
-        if (have_physical_size)
+        if (!first && have_physical_size)
         {
             const QPageSize ps(page_mm, QPageSize::Millimeter);
             const QPageLayout layout(ps, QPageLayout::Portrait, QMarginsF(0, 0, 0, 0));
@@ -407,8 +513,22 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
         const int y = (page_rect.height() - target_size.height()) / 2;
         const QRect centered(page_rect.x() + x, page_rect.y() + y, target_size.width(), target_size.height());
 
+        QImage composed_page;
+        if (!debugExportDumpDir().isEmpty() && page_rect.width() > 0 && page_rect.height() > 0)
+        {
+            composed_page = QImage(page_rect.size(), QImage::Format_RGB32);
+            composed_page.fill(Qt::white);
+
+            QPainter composed_painter(&composed_page);
+            const QRect local_centered(x, y, target_size.width(), target_size.height());
+            composed_painter.drawImage(local_centered, image);
+        }
+
         painter.fillRect(page_rect, Qt::white);
         painter.drawImage(centered, image);
+
+        dumpPdfDebugImage(path, QStringLiteral("source"), i, image);
+        dumpPdfDebugImage(path, QStringLiteral("page"), i, composed_page);
     }
 
     painter.end();
@@ -494,4 +614,109 @@ DocumentExporter::exportImage(const QImage &image,
     }
 
     return true;
+}
+
+bool
+DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
+{
+    m_last_error.clear();
+
+#ifndef HAVE_TIFF
+    Q_UNUSED(doc);
+    Q_UNUSED(path);
+    m_last_error = QStringLiteral("TIFF export not available in this build");
+    return false;
+#else
+    if (doc.pageCount() <= 0)
+    {
+        m_last_error = QStringLiteral("No pages to export");
+        return false;
+    }
+
+    QFileInfo out_info(path);
+    const QDir out_dir(out_info.absolutePath());
+    if (!out_dir.exists())
+    {
+        m_last_error = QStringLiteral("Output directory does not exist");
+        return false;
+    }
+
+    ::TIFF *tiff_file = TIFFOpen(path.toLocal8Bit().constData(), "w");
+    if (!tiff_file)
+    {
+        m_last_error = QStringLiteral("Failed to create TIFF file");
+        return false;
+    }
+
+    for (int i = 0; i < doc.pageCount(); ++i)
+    {
+        const ScannedPage &page = doc.page(i);
+        const QImage source = page.processedImage();
+        if (source.isNull())
+        {
+            m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
+            TIFFClose(tiff_file);
+            return false;
+        }
+
+        const bool grayscale = source.isGrayscale();
+        const QImage image = grayscale
+            ? source.convertToFormat(QImage::Format_Grayscale8)
+            : source.convertToFormat(QImage::Format_RGB888);
+
+        if (image.isNull())
+        {
+            m_last_error = QStringLiteral("Failed to convert page %1 for TIFF export").arg(i + 1);
+            TIFFClose(tiff_file);
+            return false;
+        }
+
+        const uint32_t width = (uint32_t)image.width();
+        const uint32_t height = (uint32_t)image.height();
+        const uint16_t samples_per_pixel = grayscale ? 1 : 3;
+        const uint16_t photometric = grayscale ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB;
+
+        TIFFSetField(tiff_file, TIFFTAG_IMAGEWIDTH, width);
+        TIFFSetField(tiff_file, TIFFTAG_IMAGELENGTH, height);
+        TIFFSetField(tiff_file, TIFFTAG_BITSPERSAMPLE, 8);
+        TIFFSetField(tiff_file, TIFFTAG_SAMPLESPERPIXEL, samples_per_pixel);
+        TIFFSetField(tiff_file, TIFFTAG_PHOTOMETRIC, photometric);
+        TIFFSetField(tiff_file, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
+        TIFFSetField(tiff_file, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);
+        TIFFSetField(tiff_file, TIFFTAG_COMPRESSION, COMPRESSION_LZW);
+        TIFFSetField(tiff_file, TIFFTAG_SOFTWARE, "QScan");
+        TIFFSetField(tiff_file, TIFFTAG_SUBFILETYPE, 0);
+
+        if (page.scanTime().isValid())
+        {
+            const QByteArray timestamp = page.scanTime().toString(QStringLiteral("yyyy:MM:dd HH:mm:ss")).toLocal8Bit();
+            TIFFSetField(tiff_file, TIFFTAG_DATETIME, timestamp.constData());
+        }
+
+        if (!page.sourceName().trimmed().isEmpty())
+        {
+            const QByteArray description = page.sourceName().trimmed().toLocal8Bit();
+            TIFFSetField(tiff_file, TIFFTAG_IMAGEDESCRIPTION, description.constData());
+        }
+
+        TIFFSetField(tiff_file, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(tiff_file, image.bytesPerLine()));
+
+        for (uint32_t row = 0; row < height; ++row)
+        {
+            uchar *row_data = const_cast<uchar *>(image.constScanLine((int)row));
+            if (TIFFWriteScanline(tiff_file, row_data, row, 0) < 0)
+            {
+                m_last_error = QStringLiteral("Failed to write TIFF page %1").arg(i + 1);
+                TIFFClose(tiff_file);
+                return false;
+            }
+        }
+
+        if (i + 1 < doc.pageCount())
+            TIFFWriteDirectory(tiff_file);
+    }
+
+    TIFFClose(tiff_file);
+    return true;
+#endif
 }
