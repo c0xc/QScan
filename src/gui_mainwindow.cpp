@@ -130,6 +130,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_scan_session_has_received_page(false),
             m_scan_session_params(),
             m_scan_session_params_valid(false),
+            m_job_request_pending(false),
             m_branding_label(0)
 {
     setWindowTitle(tr("QScan"));
@@ -164,8 +165,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             this, SLOT(onPageScanned(const QImage&, int, const qscan::ScanPageInfo&)));
         connect(m_scan_source, &ScanSource::scanStarted, this, [this]()
         {
-            if (m_act_scan) m_act_scan->setEnabled(false);
-            if (m_act_preview) m_act_preview->setEnabled(false);
+            setJobRequestPending(false);
             if (m_act_cancel) m_act_cancel->setEnabled(true);
 
             if (m_scanner_status_label)
@@ -356,6 +356,8 @@ MainWindow::updateStatusBar()
         m_control_panel->setCapabilities(m_scan_source->capabilities());
         m_control_panel->setScanControlsEnabled(!m_scan_source->isScanning());
     }
+
+    updateActionButtons();
 }
 
 void
@@ -449,8 +451,7 @@ MainWindow::applyRotation(int degrees)
 
     //Refresh preview and thumbnail list
     showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
-    if (m_page_list)
-        m_page_list->refresh();
+    markPageModified(m_current_page_index);
 }
 
 void
@@ -459,9 +460,9 @@ MainWindow::setPreviewActionIdle()
     if (!m_act_preview)
         return;
 
-    m_act_preview->setEnabled(true);
     m_act_preview->setChecked(false);
     m_act_preview->setText(tr("&Preview"));
+    updateActionButtons();
 }
 
 void
@@ -470,9 +471,9 @@ MainWindow::setPreviewActionStreaming()
     if (!m_act_preview)
         return;
 
-    m_act_preview->setEnabled(true);
     m_act_preview->setChecked(true);
     m_act_preview->setText(tr("Stop &Preview"));
+    updateActionButtons();
 }
 
 void
@@ -484,8 +485,36 @@ MainWindow::setPreviewActionPending()
     //Pending single-frame preview request
     //Scanner preview is not a toggleable stream
     m_act_preview->setChecked(true);
-    m_act_preview->setEnabled(false);
     m_act_preview->setText(tr("&Preview"));
+    updateActionButtons();
+}
+
+void
+MainWindow::updateActionButtons()
+{
+    const bool scanning = m_scan_source && m_scan_source->isScanning();
+    const bool preview_active = m_scan_source && m_scan_source->isPreviewActive();
+    const bool buttons_locked = m_job_request_pending || scanning;
+
+    if (m_act_scan)
+        m_act_scan->setEnabled(!buttons_locked && !preview_active);
+
+    if (m_act_preview)
+        m_act_preview->setEnabled(!buttons_locked);
+}
+
+void
+MainWindow::setJobRequestPending(bool pending)
+{
+    m_job_request_pending = pending;
+    updateActionButtons();
+}
+
+void
+MainWindow::markPageModified(int index)
+{
+    if (m_document)
+        m_document->markPageModified(index);
 }
 
 void
@@ -498,10 +527,13 @@ MainWindow::onPreviewToggled(bool checked)
         return;
     }
 
+    setJobRequestPending(true);
+
     //Stop live preview
     if (!checked)
     {
         m_scan_source->stopPreview();
+        setJobRequestPending(false);
         setPreviewActionIdle();
         return;
     }
@@ -510,10 +542,13 @@ MainWindow::onPreviewToggled(bool checked)
     const bool ok = m_scan_source->startPreview();
     if (!ok)
     {
+        setJobRequestPending(false);
         setPreviewActionIdle();
         statusBar()->showMessage(tr("Preview failed to start"), 3000);
         return;
     }
+
+    setJobRequestPending(false);
 
     //Update action state
     if (m_scan_source->capabilities().hasLivePreview())
@@ -577,9 +612,9 @@ MainWindow::onPreviewCropRectEdited(const QRectF &normalized_rect)
     {
         ScannedPage &page = m_document->page(m_current_page_index);
         page.setCropRect(crop);
+        page.setCropMode(ScannedPage::CropManual);
         page.setAutoCropApplied(false);
-        if (m_page_list)
-            m_page_list->refresh();
+        markPageModified(m_current_page_index);
     }
     else
     {
@@ -717,6 +752,7 @@ MainWindow::applyAutoCrop(ScannedPage &page,
                 .arg(preferred.height(), 0, 'f', 4);
 
         page.setCropRect(preferred);
+        page.setCropMode(ScannedPage::CropAuto);
         page.clearPendingCrop();
 
         if (m_control_panel)
@@ -737,6 +773,7 @@ MainWindow::applyAutoCrop(ScannedPage &page,
     if (crop_norm != QRectF(0.0, 0.0, 1.0, 1.0))
     {
         page.setCropRect(crop_norm);
+        page.setCropMode(ScannedPage::CropAuto);
         page.clearPendingCrop();
 
         if (m_control_panel)
@@ -749,6 +786,7 @@ MainWindow::applyAutoCrop(ScannedPage &page,
     if (preferred.isValid() && preferred != unit)
     {
         page.setCropRect(preferred);
+        page.setCropMode(ScannedPage::CropAuto);
         page.clearPendingCrop();
 
         if (m_control_panel)
@@ -813,7 +851,13 @@ MainWindow::commitVisibleCrop()
         crop = unit;
 
     page.setCropRect(crop);
-    if (m_crop_mode == ScanControlPanel::CropOff)
+    page.setCropMode((m_crop_mode == ScanControlPanel::CropAuto)
+        ? ScannedPage::CropAuto
+        : (m_crop_mode == ScanControlPanel::CropManual)
+            ? ScannedPage::CropManual
+            : ScannedPage::CropOff);
+
+    if (page.cropMode() == ScannedPage::CropOff)
         page.setAutoCropApplied(false);
 }
 
@@ -881,9 +925,11 @@ MainWindow::onScanClicked()
     else
         statusBar()->showMessage(tr("Scanning..."));
 
+    setJobRequestPending(true);
     const bool scan_started = m_scan_source->startScan(params);
     if (!scan_started)
     {
+        setJobRequestPending(false);
         if (m_scanner_status_label)
             m_scanner_status_label->setText(tr("Ready"));
 
@@ -895,12 +941,14 @@ MainWindow::onScanClicked()
         m_scan_session_params_valid = false;
 
         if (m_act_cancel) m_act_cancel->setEnabled(false);
-        if (m_act_scan) m_act_scan->setEnabled(true);
         setPreviewActionIdle();
 
         statusBar()->showMessage(tr("Scan failed to start"), 3000);
         updateStatusBar();
+        return;
     }
+
+    setJobRequestPending(false);
 }
 
 void
@@ -1038,6 +1086,11 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     page.setScanTime(QDateTime::currentDateTime());
     page.setAutoCropApplied(false);
     page.setCropRect(QRectF(0.0, 0.0, 1.0, 1.0));
+    page.setCropMode((m_crop_mode == ScanControlPanel::CropAuto)
+        ? ScannedPage::CropAuto
+        : (m_crop_mode == ScanControlPanel::CropManual)
+            ? ScannedPage::CropManual
+            : ScannedPage::CropOff);
 
     //Store metadata
     page.setBackendKind(page_info.backend_kind);
@@ -1087,7 +1140,7 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     m_preview_crop_pending_for_scan = false;
 
     //Thumbnails and selection state
-    m_page_list->refresh();
+    markPageModified(target_index);
     selectPage(target_index);
 
     //Preview uses full image plus crop overlay
@@ -1152,7 +1205,6 @@ MainWindow::onScanComplete()
     m_scan_session_params_valid = false;
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
-    if (m_act_scan) m_act_scan->setEnabled(true);
     setPreviewActionIdle();
 
     updateStatusBar();
@@ -1171,7 +1223,6 @@ MainWindow::onScanCanceled()
     m_scan_session_params_valid = false;
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
-    if (m_act_scan) m_act_scan->setEnabled(true);
     setPreviewActionIdle();
 
     updateStatusBar();
@@ -1190,9 +1241,9 @@ MainWindow::onScanError(const QString &error)
     m_scan_session_precreated_blank_index = -1;
     m_scan_session_has_received_page = false;
     m_scan_session_params_valid = false;
+    setJobRequestPending(false);
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
-    if (m_act_scan) m_act_scan->setEnabled(true);
     setPreviewActionIdle();
 
     updateStatusBar();
@@ -1222,13 +1273,31 @@ MainWindow::onPageSelected(int index)
 {
     if (index >= 0 && index < m_document->pageCount())
     {
+        //Persist the currently visible crop before switching to another page
+        if (m_document && m_current_page_index >= 0 && m_current_page_index < m_document->pageCount()
+            && m_current_page_index != index)
+        {
+            commitVisibleCrop();
+            if (m_page_list)
+                m_page_list->refresh();
+        }
+
         ScannedPage &page = m_document->page(index);
         m_current_page_index = index;
+        m_crop_mode = (page.cropMode() == ScannedPage::CropAuto)
+            ? ScanControlPanel::CropAuto
+            : (page.cropMode() == ScannedPage::CropManual)
+                ? ScanControlPanel::CropManual
+                : ScanControlPanel::CropOff;
+
+        if (m_control_panel)
+            m_control_panel->setCropMode(m_crop_mode);
 
         if (m_crop_mode == ScanControlPanel::CropAuto && page.isCameraInput() && !page.hasCameraDocument())
         {
             const bool ok = applyCameraAutoCrop(page);
             page.setAutoCropApplied(ok);
+            markPageModified(index);
         }
         const QImage img = page.currentImage();
         if (img.isNull())
@@ -1243,13 +1312,25 @@ MainWindow::onPageSelected(int index)
 void
 MainWindow::onDeletePageRequested(int index)
 {
+    if (!m_document)
+        return;
+
+    if (index < 0 || index >= m_document->pageCount())
+        return;
+
+    //Persist the current page crop before indices shift
+    if (m_current_page_index >= 0 && m_current_page_index < m_document->pageCount())
+        commitVisibleCrop();
+
     m_document->removePage(index);
+    if (m_page_list)
+        m_page_list->refresh();
 
     //Adjust current page index
     if (m_current_page_index == index)
         m_current_page_index = -1;
     else if (m_current_page_index > index)
-        m_current_page_index--;
+        --m_current_page_index;
 
     //Hide page list if <=1 page
     if (m_document->pageCount() <= 1)
@@ -1321,7 +1402,7 @@ MainWindow::onNextCropRequested()
             const bool ok = applyAutoCrop(page, preferred);
             page.setAutoCropApplied(ok);
             showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
-            m_page_list->refresh();
+            markPageModified(m_current_page_index);
         }
     }
     else if (!m_last_preview_image.isNull())
@@ -1402,8 +1483,7 @@ MainWindow::onAutoCropAnalysisRequested()
         {
             page.setCropRect(crop_norm);
             page.setAutoCropApplied(true);
-            if (m_page_list)
-                m_page_list->refresh();
+            markPageModified(m_current_page_index);
         }
         showPreviewWithCrop(display, crop_norm != unit ? crop_norm : cropOverlayRectForPage(page));
     }
@@ -1640,9 +1720,10 @@ MainWindow::onCropModeChanged(int mode)
     {
         //Crop off: reset to full image
         page.setCropRect(QRectF(0.0, 0.0, 1.0, 1.0));
+        page.setCropMode(ScannedPage::CropOff);
         page.setAutoCropApplied(false);
         showPreviewWithCrop(display, cropOverlayRectForPage(page));
-        m_page_list->refresh();
+        markPageModified(m_current_page_index);
         statusBar()->showMessage(tr("Crop disabled"), 2000);
         return;
     }
@@ -1655,16 +1736,18 @@ MainWindow::onCropModeChanged(int mode)
             preferred = page.cropRect();
 
         const bool ok = applyAutoCrop(page, preferred);
+        page.setCropMode(ScannedPage::CropAuto);
         page.setAutoCropApplied(ok);
         showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
-        m_page_list->refresh();
+        markPageModified(m_current_page_index);
         statusBar()->showMessage(ok ? tr("Auto-crop applied") : tr("Auto-crop updated"), 2000);
         return;
     }
 
     //Manual mode: keep current crop rect
+    page.setCropMode(ScannedPage::CropManual);
     showPreviewWithCrop(display, cropOverlayRectForPage(page));
-    m_page_list->refresh();
+    markPageModified(m_current_page_index);
     statusBar()->showMessage(tr("Manual crop"), 2000);
 }
 
@@ -1874,8 +1957,7 @@ MainWindow::onPreviewHintPointClicked(const QPointF &normalized_pos)
         page_ptr->setCropRect(crop_norm);
         page_ptr->setAutoCropApplied(true);
         showPreviewWithCrop(display, crop_norm);
-        if (m_page_list)
-            m_page_list->refresh();
+        markPageModified(m_current_page_index);
     }
     else
     {

@@ -105,6 +105,13 @@ Document::page(int index) const
     return m_pages[index];
 }
 
+void
+Document::markPageModified(int index)
+{
+    if (index >= 0 && index < m_pages.size())
+        emit pageModified(index);
+}
+
 int
 Document::pageCount() const
 {

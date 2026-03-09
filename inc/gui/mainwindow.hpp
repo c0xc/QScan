@@ -175,6 +175,7 @@ private:
     bool m_scan_session_has_received_page;
     ScanParameters m_scan_session_params;
     bool m_scan_session_params_valid;
+    bool m_job_request_pending;
 
     //Actions
     QAction *m_act_preview;
@@ -259,6 +260,15 @@ private:
 
     void
     setPreviewActionPending();
+
+    void
+    updateActionButtons();
+
+    void
+    setJobRequestPending(bool pending);
+
+    void
+    markPageModified(int index);
 
     void
     applyAutoCropTuningLevel(int level);

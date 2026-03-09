@@ -39,6 +39,13 @@ class ScannedPage
 {
 public:
 
+    enum CropMode
+    {
+        CropOff = 0,
+        CropAuto = 1,
+        CropManual = 2
+    };
+
     ScannedPage();
 
     ScannedPage(const QImage &img);
@@ -161,6 +168,12 @@ public:
     cropRect() const;
 
     void
+    setCropMode(CropMode mode);
+
+    CropMode
+    cropMode() const;
+
+    void
     setPendingCrop(const QRectF &rect, bool lock_next_auto_crop);
 
     void
@@ -174,6 +187,9 @@ public:
 
     bool
     lockPendingCrop() const;
+
+    bool
+    hasHiddenExportModifications() const;
 
     /**
      * Generate a thumbnail of the processed image.
@@ -297,6 +313,7 @@ private:
     double m_camera_document_confidence;
     int m_rotation;         //0, 90, 180, 270
     QRectF m_crop_rect;     //normalized (0.0-1.0)
+    CropMode m_crop_mode;
     bool m_has_pending_crop;
     QRectF m_pending_crop_rect;
     bool m_lock_pending_crop;

@@ -100,6 +100,9 @@ public:
     const ScannedPage&
     page(int index) const;
 
+    void
+    markPageModified(int index);
+
     /**
      * Get number of pages.
      */

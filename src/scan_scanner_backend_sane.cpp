@@ -564,11 +564,11 @@ public:
             }
 
             bool cancelled = false;
-            bool needs_cancel_cleanup = false;
+            ReadTermination read_termination = ReadEndedAtEof;
             QString read_error;
 
             //Read one page
-            QImage image = readImage(&cancelled, &read_error, &needs_cancel_cleanup);
+            QImage image = readImage(&cancelled, &read_error, &read_termination);
 
             //Collect effective backend settings for downstream logging/debug
             qscan::ScanPageInfo page_info;
@@ -581,6 +581,18 @@ public:
                 page_info.backend_details.insert(QStringLiteral("image.height_px"), image.height());
             }
 
+            if (read_termination == ReadNeedsCancelCleanup || read_termination == ReadEndedWithoutEof)
+                sane_cancel(m_handle);
+
+            if (read_termination == ReadEndedWithoutEof)
+            {
+                //Some backends deliver a complete frame but never report EOF.
+                //Treat that as a successful page, but still cancel afterwards to
+                //return the device to an idle state for the next sane_start().
+                //Observed with the HP M476.
+                page_info.backend_details.insert(QStringLiteral("sane.read_termination"), QStringLiteral("expected-bytes-no-eof"));
+            }
+            else if (read_termination == ReadEndedAtEof)
             {
                 int dpi = 0;
                 if (getOptionInt(SANE_NAME_SCAN_RESOLUTION, dpi))
@@ -612,10 +624,6 @@ public:
                 }
             }
 
-            //Only call sane_cancel() to abort/cleanup on abnormal termination
-            if (needs_cancel_cleanup)
-                sane_cancel(m_handle);
-
             if (cancelled || m_cancel_requested.load())
                 return true;
 
@@ -638,6 +646,12 @@ public:
     }
 
 private:
+    enum ReadTermination
+    {
+        ReadEndedAtEof,
+        ReadEndedWithoutEof,
+        ReadNeedsCancelCleanup
+    };
 
     static qint64
     readReadInactivityTimeoutMsFromEnv()
@@ -712,8 +726,8 @@ private:
         }
 
         //Prefer canonical names if available
-        bool cand_pref = isPreferredExact(candidate, preferred_exact);
         bool curr_pref = isPreferredExact(current, preferred_exact);
+        bool cand_pref = isPreferredExact(candidate, preferred_exact);
         if (cand_pref && !curr_pref)
             current = candidate;
     }
@@ -1262,7 +1276,7 @@ private:
     }
 
     QImage
-    readImage(bool *cancelled_out, QString *error_out, bool *needs_cancel_cleanup_out)
+    readImage(bool *cancelled_out, QString *error_out, ReadTermination *termination_out)
     {
         //Read SANE stream into a QImage
         //SANE: some backends stream with unknown lines/bytes_per_line
@@ -1270,8 +1284,8 @@ private:
             *cancelled_out = false;
         if (error_out)
             error_out->clear();
-        if (needs_cancel_cleanup_out)
-            *needs_cancel_cleanup_out = false;
+        if (termination_out)
+            *termination_out = ReadEndedAtEof;
 
         if (!m_handle)
             return QImage();
@@ -1327,7 +1341,9 @@ private:
 
         //Stream until EOF with watchdogs for missing EOF and stalled drivers
         //Some SANE drivers are "insane" and can stall forever without returning EOF or bytes
-        //If expected byte count is known and reached, force page end and request sane_cancel() cleanup
+        //If expected byte count is known and reached, treat that as a complete page even
+        //without EOF. Tested with the HP M476, which can deliver a full frame but never
+        //return SANE_STATUS_EOF for that page
         //If no data arrives for too long, time out and request sane_cancel() cleanup (see QSCAN_SANE_READ_INACTIVITY_TIMEOUT_MS)
         QElapsedTimer inactivity;
         inactivity.start();
@@ -1357,8 +1373,8 @@ private:
             {
                 if (cancelled_out)
                     *cancelled_out = true;
-                if (needs_cancel_cleanup_out)
-                    *needs_cancel_cleanup_out = true;
+                if (termination_out)
+                    *termination_out = ReadNeedsCancelCleanup;
                 return QImage();
             }
 
@@ -1370,8 +1386,8 @@ private:
                     Debug(QS("SANE read timeout: no progress for %lld ms; forcing cancel",
                              (long long)inactivity_timeout_ms));
                     makeReadTimeoutError(error_out);
-                    if (needs_cancel_cleanup_out)
-                        *needs_cancel_cleanup_out = true;
+                    if (termination_out)
+                        *termination_out = ReadNeedsCancelCleanup;
                     return QImage();
                 }
 
@@ -1407,8 +1423,8 @@ private:
                 Debug(QS("sane_read() FAILED: %d (%s)", status, sane_strstatus(status)));
                 if (error_out)
                     *error_out = QStringLiteral("Failed to read image data: %1").arg(sane_strstatus(status));
-                if (needs_cancel_cleanup_out)
-                    *needs_cancel_cleanup_out = true;
+                if (termination_out)
+                    *termination_out = ReadNeedsCancelCleanup;
                 return QImage();
             }
 
@@ -1421,8 +1437,8 @@ private:
                 {
                     Debug(QS("SANE read: reached expected bytes without EOF: got=%lld expected=%lld; forcing page end",
                              (long long)buffer.size(), (long long)expected_bytes));
-                    if (needs_cancel_cleanup_out)
-                        *needs_cancel_cleanup_out = true;
+                    if (termination_out)
+                        *termination_out = ReadEndedWithoutEof;
                     break;
                 }
             }
@@ -1433,8 +1449,8 @@ private:
                     Debug(QS("SANE read timeout: no progress for %lld ms; forcing cancel",
                              (long long)inactivity_timeout_ms));
                     makeReadTimeoutError(error_out);
-                    if (needs_cancel_cleanup_out)
-                        *needs_cancel_cleanup_out = true;
+                    if (termination_out)
+                        *termination_out = ReadNeedsCancelCleanup;
                     return QImage();
                 }
             }

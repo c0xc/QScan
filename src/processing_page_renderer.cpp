@@ -231,6 +231,9 @@ PageRenderer::renderProcessedImage(const ScannedPage &page)
     if (img.isNull())
         return img;
 
+    if (page.cropMode() == ScannedPage::CropOff)
+        return img;
+
     if (page.isCameraInput() && page.autoCropApplied() && page.hasCameraDocument())
     {
         const QRectF cam_crop = suggestedCropRectNorm(page);

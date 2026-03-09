@@ -28,6 +28,7 @@
 ScannedPage::ScannedPage()
            : m_rotation(0),
              m_crop_rect(0.0, 0.0, 1.0, 1.0),
+                         m_crop_mode(CropOff),
              m_has_pending_crop(false),
              m_pending_crop_rect(0.0, 0.0, 1.0, 1.0),
              m_lock_pending_crop(false),
@@ -56,6 +57,7 @@ ScannedPage::ScannedPage(const QImage &img)
              m_camera_document_confidence(0.0),
              m_rotation(0),
              m_crop_rect(0.0, 0.0, 1.0, 1.0),
+                         m_crop_mode(CropOff),
              m_has_pending_crop(false),
              m_pending_crop_rect(0.0, 0.0, 1.0, 1.0),
              m_lock_pending_crop(false),
@@ -299,6 +301,18 @@ ScannedPage::cropRect() const
 }
 
 void
+ScannedPage::setCropMode(CropMode mode)
+{
+    m_crop_mode = mode;
+}
+
+ScannedPage::CropMode
+ScannedPage::cropMode() const
+{
+    return m_crop_mode;
+}
+
+void
 ScannedPage::setPendingCrop(const QRectF &rect, bool lock_next_auto_crop)
 {
     const QRectF unit(0.0, 0.0, 1.0, 1.0);
@@ -340,10 +354,24 @@ ScannedPage::lockPendingCrop() const
     return m_lock_pending_crop;
 }
 
+bool
+ScannedPage::hasHiddenExportModifications() const
+{
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+
+    if (isCameraInput())
+        return m_crop_mode != CropOff && m_auto_crop_applied && hasCameraDocument();
+
+    return m_crop_mode != CropOff && m_crop_rect.isValid() && m_crop_rect != unit;
+}
+
 QPixmap
 ScannedPage::thumbnail(const QSize &size) const
 {
     QImage img = currentImage();
+    if (img.isNull())
+        return QPixmap();
+
     return QPixmap::fromImage(img.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 }
 

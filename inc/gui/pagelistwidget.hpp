@@ -91,6 +91,9 @@ private slots:
     onDocumentPageRemoved(int index);
 
     void
+    onDocumentPageModified(int index);
+
+    void
     onDocumentPagesReordered();
 
     void
@@ -122,6 +125,9 @@ private:
 
     void
     renumberListItems();
+
+    QIcon
+    decoratedThumbnailIcon(const ScannedPage &page) const;
 
     bool
     tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos);

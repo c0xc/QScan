@@ -27,6 +27,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPainter>
 #include <QSignalBlocker>
 #include <QUrl>
 
@@ -50,6 +51,8 @@ PageListWidget::PageListWidget(Document *doc, QWidget *parent)
                 this, SLOT(onDocumentPageAdded(int)));
         connect(m_document, SIGNAL(pageRemoved(int)),
                 this, SLOT(onDocumentPageRemoved(int)));
+        connect(m_document, SIGNAL(pageModified(int)),
+            this, SLOT(onDocumentPageModified(int)));
         connect(m_document, SIGNAL(pagesReordered()),
                 this, SLOT(onDocumentPagesReordered()));
     }
@@ -187,6 +190,7 @@ void
 PageListWidget::refresh()
 {
     const int previous = selectedPageIndex();
+    QSignalBlocker blocker(m_list);
     m_list->clear();
 
     if (!m_document)
@@ -221,6 +225,8 @@ PageListWidget::selectPageIndex(int index)
 {
     if (!m_document)
         return;
+
+    QSignalBlocker blocker(m_list);
 
     if (index < 0 || index >= m_document->pageCount())
     {
@@ -287,6 +293,12 @@ PageListWidget::onDocumentPageRemoved(int index)
     {
         updateThumbnail(i);
     }
+}
+
+void
+PageListWidget::onDocumentPageModified(int index)
+{
+    updateThumbnail(index);
 }
 
 void
@@ -443,7 +455,6 @@ PageListWidget::updateThumbnail(int index)
         return;
 
     const ScannedPage &page = m_document->page(index);
-    QPixmap thumbnail = page.thumbnail(QSize(120, 170));
 
     QListWidgetItem *item = m_list->item(index);
     if (!item)
@@ -454,8 +465,39 @@ PageListWidget::updateThumbnail(int index)
 
     item->setFlags(item->flags() | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
 
-    item->setIcon(QIcon(thumbnail));
+    item->setIcon(decoratedThumbnailIcon(page));
     item->setText(tr("Page %1").arg(index + 1));
+    item->setToolTip(page.hasHiddenExportModifications()
+        ? tr("This page has export-only image modifications.")
+        : QString());
+}
+
+QIcon
+PageListWidget::decoratedThumbnailIcon(const ScannedPage &page) const
+{
+    QPixmap thumbnail = page.thumbnail(QSize(120, 170));
+    if (thumbnail.isNull() || !page.hasHiddenExportModifications())
+        return QIcon(thumbnail);
+
+    QPixmap decorated = thumbnail;
+    QPainter painter(&decorated);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const int badge_size = qMax(18, qMin(decorated.width(), decorated.height()) / 5);
+    const QRect badge_rect(decorated.width() - badge_size - 6, 6, badge_size, badge_size);
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(214, 129, 33));
+    painter.drawEllipse(badge_rect);
+
+    QFont font = painter.font();
+    font.setBold(true);
+    font.setPixelSize(qMax(11, badge_size - 6));
+    painter.setFont(font);
+    painter.setPen(Qt::white);
+    painter.drawText(badge_rect, Qt::AlignCenter, QStringLiteral("*"));
+
+    return QIcon(decorated);
 }
 
 void
