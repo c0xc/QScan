@@ -468,7 +468,7 @@ PageListWidget::updateThumbnail(int index)
     item->setIcon(decoratedThumbnailIcon(page));
     item->setText(tr("Page %1").arg(index + 1));
     item->setToolTip(page.hasHiddenExportModifications()
-        ? tr("This page has export-only image modifications.")
+        ? tr("This page has image modifications not shown in the page list.")
         : QString());
 }
 

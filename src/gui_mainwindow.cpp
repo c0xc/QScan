@@ -308,6 +308,8 @@ MainWindow::setupUi()
 
     m_control_panel = new ScanControlPanel(right_panel);
     right_layout->addWidget(m_control_panel, 1);
+    if (m_scan_source)
+        m_control_panel->setSettingsDeviceName(m_scan_source->deviceName());
     connect(m_control_panel, SIGNAL(rotateLeftRequested()),
         this, SLOT(onRotateLeftRequested()));
     connect(m_control_panel, SIGNAL(rotateRightRequested()),
@@ -320,6 +322,8 @@ MainWindow::setupUi()
         this, SLOT(onAutoCropAnalysisRequested()));
     connect(m_control_panel, SIGNAL(adfModeChanged(bool)),
         this, SLOT(onAdfModeChanged(bool)));
+    connect(m_control_panel, SIGNAL(imageAdjustmentsChanged()),
+        this, SLOT(onImageAdjustmentsChanged()));
 
     m_branding_label = new QLabel(tr("QScan"), right_panel);
     QFont branding_font = m_branding_label->font();
@@ -517,7 +521,7 @@ MainWindow::applyRotation(int degrees)
     page.setRotation(next);
 
     //Refresh preview and thumbnail list
-    showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
+    showPreviewWithCrop(pagePreviewDisplayImage(page), cropOverlayRectForPage(page));
     markPageModified(m_current_page_index);
 }
 
@@ -645,6 +649,20 @@ MainWindow::onAdfModeChanged(bool enabled)
 }
 
 void
+MainWindow::onImageAdjustmentsChanged()
+{
+    if (!m_preview || m_current_page_index >= 0)
+        return;
+
+    if (m_last_preview_image.isNull())
+        return;
+
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    const QRectF crop_norm = m_last_preview_crop_rect_norm.isValid() ? m_last_preview_crop_rect_norm : unit;
+    showPreviewWithCrop(livePreviewDisplayImage(m_last_preview_image), crop_norm);
+}
+
+void
 MainWindow::onPreviewFrameReady(const QImage &image)
 {
     if (image.isNull() || !m_preview)
@@ -662,7 +680,7 @@ MainWindow::onPreviewFrameReady(const QImage &image)
 
     m_last_preview_crop_rect_norm = crop_norm;
     m_preview_crop_pending_for_scan = true;
-    showPreviewWithCrop(image, crop_norm);
+    showPreviewWithCrop(livePreviewDisplayImage(image), crop_norm);
 
     //For scanner single-image preview (not webcam live stream), reset button after receiving frame
     if (m_scan_source && !m_scan_source->capabilities().hasLivePreview())
@@ -983,6 +1001,8 @@ MainWindow::onScanClicked()
         }
         placeholder.setScanResolutionDpi(params.resolution);
         placeholder.setScanColorMode(params.color_mode);
+        placeholder.setScanBrightness(params.brightness);
+        placeholder.setScanContrast(params.contrast);
         placeholder.setAutoPageSize(params.auto_page_size);
         placeholder.setScanAreaMm(params.scan_area);
         placeholder.setUsedAdf(params.use_adf);
@@ -1164,6 +1184,8 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
         {
             placeholder.setScanResolutionDpi(m_scan_session_params.resolution);
             placeholder.setScanColorMode(m_scan_session_params.color_mode);
+            placeholder.setScanBrightness(m_scan_session_params.brightness);
+            placeholder.setScanContrast(m_scan_session_params.contrast);
             placeholder.setAutoPageSize(m_scan_session_params.auto_page_size);
             placeholder.setScanAreaMm(m_scan_session_params.scan_area);
             placeholder.setUsedAdf(m_scan_session_params.use_adf);
@@ -1210,6 +1232,8 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     {
         page.setScanResolutionDpi(m_scan_session_params.resolution);
         page.setScanColorMode(m_scan_session_params.color_mode);
+        page.setScanBrightness(m_scan_session_params.brightness);
+        page.setScanContrast(m_scan_session_params.contrast);
         page.setAutoPageSize(m_scan_session_params.auto_page_size);
         page.setScanAreaMm(m_scan_session_params.scan_area);
         page.setUsedAdf(m_scan_session_params.use_adf);
@@ -1244,7 +1268,7 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     selectPage(target_index);
 
     //Preview uses full image plus crop overlay
-    showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
+    showPreviewWithCrop(pagePreviewDisplayImage(page), cropOverlayRectForPage(page));
 
     //Show page list (2+ pages)
     if (m_document->pageCount() >= 2)
@@ -1396,7 +1420,7 @@ MainWindow::onPageSelected(int index)
             page.setAutoCropApplied(ok);
             markPageModified(index);
         }
-        const QImage img = page.currentImage();
+        const QImage img = pagePreviewDisplayImage(page);
         if (img.isNull())
             m_preview->showPlaceholder();
         else
@@ -1498,7 +1522,7 @@ MainWindow::onNextCropRequested()
 
             const bool ok = applyAutoCrop(page, preferred);
             page.setAutoCropApplied(ok);
-            showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
+            showPreviewWithCrop(pagePreviewDisplayImage(page), cropOverlayRectForPage(page));
             markPageModified(m_current_page_index);
         }
     }
@@ -1514,7 +1538,7 @@ MainWindow::onNextCropRequested()
             crop_norm = m_last_preview_crop_rect_norm;
 
         m_last_preview_crop_rect_norm = crop_norm;
-        showPreviewWithCrop(m_last_preview_image, crop_norm);
+        showPreviewWithCrop(livePreviewDisplayImage(m_last_preview_image), crop_norm);
     }
 
     statusBar()->showMessage(tr("Auto-crop sensitivity level %1").arg(m_auto_crop_tuning_level + 1), 2200);
@@ -1582,13 +1606,13 @@ MainWindow::onAutoCropAnalysisRequested()
             page.setAutoCropApplied(true);
             markPageModified(m_current_page_index);
         }
-        showPreviewWithCrop(display, crop_norm != unit ? crop_norm : cropOverlayRectForPage(page));
+        showPreviewWithCrop(pagePreviewDisplayImage(page), crop_norm != unit ? crop_norm : cropOverlayRectForPage(page));
     }
     else
     {
         if (crop_norm != unit)
             m_last_preview_crop_rect_norm = crop_norm;
-        showPreviewWithCrop(display, crop_norm != unit ? crop_norm : m_last_preview_crop_rect_norm);
+        showPreviewWithCrop(livePreviewDisplayImage(display), crop_norm != unit ? crop_norm : m_last_preview_crop_rect_norm);
     }
 
     startAutoCropAnalysisPlayback(steps);
@@ -1770,7 +1794,7 @@ MainWindow::onCropModeChanged(int mode)
             if (m_crop_mode == ScanControlPanel::CropOff)
             {
                 m_last_preview_crop_rect_norm = unit;
-                showPreviewWithCrop(m_last_preview_image, unit);
+                showPreviewWithCrop(livePreviewDisplayImage(m_last_preview_image), unit);
                 statusBar()->showMessage(tr("Crop disabled"), 2000);
                 return;
             }
@@ -1780,14 +1804,14 @@ MainWindow::onCropModeChanged(int mode)
                 if (m_scan_source && m_scan_source->capabilities().hasLivePreview())
                 {
                     m_last_preview_crop_rect_norm = unit;
-                    showPreviewWithCrop(m_last_preview_image, unit);
+                    showPreviewWithCrop(livePreviewDisplayImage(m_last_preview_image), unit);
                     statusBar()->showMessage(tr("Auto-crop will apply after capture"), 2000);
                     return;
                 }
 
                 const QRectF crop_norm = detectAutoCropRectNorm(m_last_preview_image);
                 m_last_preview_crop_rect_norm = crop_norm;
-                showPreviewWithCrop(m_last_preview_image, crop_norm);
+                showPreviewWithCrop(livePreviewDisplayImage(m_last_preview_image), crop_norm);
                 if (crop_norm == unit && m_control_panel)
                     m_control_panel->setAutoCropWarning(tr("No border detected"), true);
                 statusBar()->showMessage(tr("Auto-crop updated"), 2000);
@@ -1795,7 +1819,7 @@ MainWindow::onCropModeChanged(int mode)
             }
 
             const QRectF crop_norm = m_last_preview_crop_rect_norm.isValid() ? m_last_preview_crop_rect_norm : unit;
-            showPreviewWithCrop(m_last_preview_image, crop_norm);
+            showPreviewWithCrop(livePreviewDisplayImage(m_last_preview_image), crop_norm);
             statusBar()->showMessage(tr("Manual crop: drag on image to set crop"), 3000);
             return;
         }
@@ -1819,7 +1843,7 @@ MainWindow::onCropModeChanged(int mode)
         page.setCropRect(QRectF(0.0, 0.0, 1.0, 1.0));
         page.setCropMode(ScannedPage::CropOff);
         page.setAutoCropApplied(false);
-        showPreviewWithCrop(display, cropOverlayRectForPage(page));
+        showPreviewWithCrop(pagePreviewDisplayImage(page), cropOverlayRectForPage(page));
         markPageModified(m_current_page_index);
         statusBar()->showMessage(tr("Crop disabled"), 2000);
         return;
@@ -1835,7 +1859,7 @@ MainWindow::onCropModeChanged(int mode)
         const bool ok = applyAutoCrop(page, preferred);
         page.setCropMode(ScannedPage::CropAuto);
         page.setAutoCropApplied(ok);
-        showPreviewWithCrop(page.currentImage(), cropOverlayRectForPage(page));
+        showPreviewWithCrop(pagePreviewDisplayImage(page), cropOverlayRectForPage(page));
         markPageModified(m_current_page_index);
         statusBar()->showMessage(ok ? tr("Auto-crop applied") : tr("Auto-crop updated"), 2000);
         return;
@@ -1843,7 +1867,7 @@ MainWindow::onCropModeChanged(int mode)
 
     //Manual mode: keep current crop rect
     page.setCropMode(ScannedPage::CropManual);
-    showPreviewWithCrop(display, cropOverlayRectForPage(page));
+    showPreviewWithCrop(pagePreviewDisplayImage(page), cropOverlayRectForPage(page));
     markPageModified(m_current_page_index);
     statusBar()->showMessage(tr("Manual crop"), 2000);
 }
@@ -1999,6 +2023,24 @@ MainWindow::showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_nor
         m_preview->clearAnalysisBand();
 }
 
+QImage
+MainWindow::pagePreviewDisplayImage(const ScannedPage &page) const
+{
+    return page.previewImage();
+}
+
+QImage
+MainWindow::livePreviewDisplayImage(const QImage &image) const
+{
+    if (image.isNull() || !m_control_panel)
+        return image;
+
+    return PageRenderer::applyImageAdjustments(
+        image,
+        m_control_panel->brightnessAdjustment(),
+        m_control_panel->contrastAdjustment());
+}
+
 void
 MainWindow::onPreviewHintPointClicked(const QPointF &normalized_pos)
 {
@@ -2053,13 +2095,13 @@ MainWindow::onPreviewHintPointClicked(const QPointF &normalized_pos)
     {
         page_ptr->setCropRect(crop_norm);
         page_ptr->setAutoCropApplied(true);
-        showPreviewWithCrop(display, crop_norm);
+        showPreviewWithCrop(pagePreviewDisplayImage(*page_ptr), crop_norm);
         markPageModified(m_current_page_index);
     }
     else
     {
         m_last_preview_crop_rect_norm = crop_norm;
-        showPreviewWithCrop(display, crop_norm);
+        showPreviewWithCrop(livePreviewDisplayImage(display), crop_norm);
     }
 
     if (m_control_panel)

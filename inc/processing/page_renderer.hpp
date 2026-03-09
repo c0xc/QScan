@@ -34,7 +34,16 @@ public:
     renderEditImage(const ScannedPage &page);
 
     static QImage
+    renderPreviewImage(const ScannedPage &page);
+
+    static QImage
     renderProcessedImage(const ScannedPage &page);
+
+    static QImage
+    renderThumbnailImage(const ScannedPage &page);
+
+    static QImage
+    applyImageAdjustments(const QImage &image, int brightness, int contrast);
 
     static QRectF
     suggestedCropRectNorm(const ScannedPage &page);

@@ -32,7 +32,7 @@
 
 /**
  * Represents a single scanned page with its image and metadata.
- * Stores the raw image plus transformation info (rotation, crop).
+ * Stores the raw image plus transformation info (rotation, crop, scan adjustments).
  * Some of those attributes may be unused, unnecessary or bogus.
  */
 class ScannedPage
@@ -101,8 +101,15 @@ public:
     processedImage() const;
 
     /**
+     * Get the image shown in the main preview.
+     * Rotation and scan-time adjustments are applied, crop is not.
+     */
+    QImage
+    previewImage() const;
+
+    /**
     * Get the image in edit space.
-    * Rotation applied, crop not applied.
+    * Rotation applied, crop and scan-time adjustments not applied.
     * Used for preview and crop overlay editing.
     * 
     * The caller should not need to know which transforms exist.
@@ -192,7 +199,7 @@ public:
     hasHiddenExportModifications() const;
 
     /**
-     * Generate a thumbnail of the processed image.
+        * Generate a thumbnail of the original page image.
      */
     QPixmap
     thumbnail(const QSize &size) const;
@@ -238,6 +245,18 @@ public:
 
     QString
     scanColorMode() const;
+
+    void
+    setScanBrightness(int value);
+
+    int
+    scanBrightness() const;
+
+    void
+    setScanContrast(int value);
+
+    int
+    scanContrast() const;
 
     void
     setScanAreaMm(const QSizeF &mm_size);
@@ -325,6 +344,8 @@ private:
 
     int m_scan_resolution_dpi;
     QString m_scan_color_mode;
+    int m_scan_brightness;
+    int m_scan_contrast;
     QSizeF m_scan_area_mm;
     bool m_auto_page_size;
     bool m_used_adf;

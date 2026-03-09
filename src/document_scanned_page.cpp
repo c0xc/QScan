@@ -34,6 +34,8 @@ ScannedPage::ScannedPage()
              m_lock_pending_crop(false),
              m_auto_crop_applied(false),
              m_scan_resolution_dpi(0),
+             m_scan_brightness(0),
+             m_scan_contrast(0),
              m_scan_area_mm(),
              m_auto_page_size(false),
              m_used_adf(false),
@@ -63,6 +65,8 @@ ScannedPage::ScannedPage(const QImage &img)
              m_lock_pending_crop(false),
              m_auto_crop_applied(false),
              m_scan_resolution_dpi(0),
+             m_scan_brightness(0),
+             m_scan_contrast(0),
              m_scan_area_mm(),
              m_auto_page_size(false),
              m_used_adf(false),
@@ -126,6 +130,12 @@ QImage
 ScannedPage::processedImage() const
 {
     return PageRenderer::renderProcessedImage(*this);
+}
+
+QImage
+ScannedPage::previewImage() const
+{
+    return PageRenderer::renderPreviewImage(*this);
 }
 
 QImage
@@ -359,6 +369,9 @@ ScannedPage::hasHiddenExportModifications() const
 {
     const QRectF unit(0.0, 0.0, 1.0, 1.0);
 
+    if (m_scan_brightness != 0 || m_scan_contrast != 0)
+        return true;
+
     if (isCameraInput())
         return m_crop_mode != CropOff && m_auto_crop_applied && hasCameraDocument();
 
@@ -368,7 +381,7 @@ ScannedPage::hasHiddenExportModifications() const
 QPixmap
 ScannedPage::thumbnail(const QSize &size) const
 {
-    QImage img = currentImage();
+    QImage img = PageRenderer::renderThumbnailImage(*this);
     if (img.isNull())
         return QPixmap();
 
@@ -433,6 +446,30 @@ QString
 ScannedPage::scanColorMode() const
 {
     return m_scan_color_mode;
+}
+
+void
+ScannedPage::setScanBrightness(int value)
+{
+    m_scan_brightness = value;
+}
+
+int
+ScannedPage::scanBrightness() const
+{
+    return m_scan_brightness;
+}
+
+void
+ScannedPage::setScanContrast(int value)
+{
+    m_scan_contrast = value;
+}
+
+int
+ScannedPage::scanContrast() const
+{
+    return m_scan_contrast;
 }
 
 void

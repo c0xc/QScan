@@ -79,6 +79,8 @@ struct ScanParameters
     bool use_adf;
     bool use_duplex;
     bool auto_page_size;
+    int brightness;
+    int contrast;
 
     ScanParameters()
         : resolution(300) //typical default for document scans
@@ -87,6 +89,8 @@ struct ScanParameters
         , use_adf(false)
         , use_duplex(false)
         , auto_page_size(false)
+        , brightness(0)
+        , contrast(0)
     {
     }
 };

@@ -19,6 +19,7 @@
 ****************************************************************************/
 
 #include <QFormLayout>
+#include <QCryptographicHash>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QFontMetrics>
@@ -29,6 +30,28 @@
 #include "core/profilesettings.hpp"
 #include "gui/scancontrolpanel.hpp"
 #include "scan/document_size.hpp"
+
+namespace
+{
+
+static int
+clampAdjustmentValue(int value)
+{
+    return qBound(-1000, value, 1000);
+}
+
+static QString
+adjustmentSettingsKey(const QString &device_name, const char *name)
+{
+    if (device_name.trimmed().isEmpty())
+        return QString();
+
+    const QByteArray hash = QCryptographicHash::hash(device_name.toUtf8(), QCryptographicHash::Sha1).toHex();
+    return QStringLiteral("scanner_adjustments.%1.%2")
+        .arg(QString::fromLatin1(hash), QString::fromLatin1(name));
+}
+
+} //namespace
 
 ScanControlPanel::ScanControlPanel(QWidget *parent)
                 : QWidget(parent),
@@ -155,6 +178,9 @@ ScanControlPanel::getScanParameters() const
         params.scan_area = selected_area;
     }
 
+    params.brightness = brightnessAdjustment();
+    params.contrast = contrastAdjustment();
+
     return params;
 }
 
@@ -192,6 +218,36 @@ ScanControlPanel::setScanParameters(const ScanParameters &params)
             break;
         }
     }
+
+    {
+        QSignalBlocker brightness_blocker(m_brightness_slider);
+        QSignalBlocker contrast_blocker(m_contrast_slider);
+        m_brightness_slider->setValue(clampAdjustmentValue(params.brightness));
+        m_contrast_slider->setValue(clampAdjustmentValue(params.contrast));
+    }
+    updateAdjustmentLabels();
+}
+
+void
+ScanControlPanel::setSettingsDeviceName(const QString &device_name)
+{
+    if (m_settings_device_name == device_name)
+        return;
+
+    m_settings_device_name = device_name;
+    loadAdjustmentSettings();
+}
+
+int
+ScanControlPanel::brightnessAdjustment() const
+{
+    return m_brightness_slider ? m_brightness_slider->value() : 0;
+}
+
+int
+ScanControlPanel::contrastAdjustment() const
+{
+    return m_contrast_slider ? m_contrast_slider->value() : 0;
 }
 
 void
@@ -203,6 +259,9 @@ ScanControlPanel::setScanControlsEnabled(bool enabled)
     m_color_mode_combo->setEnabled(enabled);
     m_advanced_button->setEnabled(enabled);
     m_page_size_combo->setEnabled(enabled);
+    if (m_brightness_slider) m_brightness_slider->setEnabled(enabled);
+    if (m_contrast_slider) m_contrast_slider->setEnabled(enabled);
+    if (m_adjustments_reset_button) m_adjustments_reset_button->setEnabled(enabled);
 
     if (m_crop_off_button) m_crop_off_button->setEnabled(enabled);
     if (m_crop_auto_button) m_crop_auto_button->setEnabled(enabled);
@@ -349,6 +408,54 @@ ScanControlPanel::setupUi()
     connect(m_page_size_combo, SIGNAL(currentIndexChanged(int)),
             this, SLOT(onPageSizeChanged(int)));
     advanced_layout->addRow(tr("Page Size:"), m_page_size_combo);
+
+    m_brightness_slider = new QSlider(Qt::Horizontal);
+    m_brightness_slider->setRange(-1000, 1000);
+    m_brightness_slider->setSingleStep(25);
+    m_brightness_slider->setPageStep(100);
+    m_brightness_value_label = new QLabel(QStringLiteral("0"));
+    m_brightness_value_label->setMinimumWidth(40);
+    QWidget *brightness_row = new QWidget(m_advanced_widget);
+    QHBoxLayout *brightness_layout = new QHBoxLayout(brightness_row);
+    brightness_layout->setContentsMargins(0, 0, 0, 0);
+    brightness_layout->addWidget(m_brightness_slider, 1);
+    brightness_layout->addWidget(m_brightness_value_label, 0);
+    advanced_layout->addRow(tr("Brightness:"), brightness_row);
+
+    m_contrast_slider = new QSlider(Qt::Horizontal);
+    m_contrast_slider->setRange(-1000, 1000);
+    m_contrast_slider->setSingleStep(25);
+    m_contrast_slider->setPageStep(100);
+    m_contrast_value_label = new QLabel(QStringLiteral("0"));
+    m_contrast_value_label->setMinimumWidth(40);
+    QWidget *contrast_row = new QWidget(m_advanced_widget);
+    QHBoxLayout *contrast_layout = new QHBoxLayout(contrast_row);
+    contrast_layout->setContentsMargins(0, 0, 0, 0);
+    contrast_layout->addWidget(m_contrast_slider, 1);
+    contrast_layout->addWidget(m_contrast_value_label, 0);
+    advanced_layout->addRow(tr("Contrast:"), contrast_row);
+
+    m_adjustments_reset_button = new QPushButton(tr("Reset Image Adjustments"));
+    connect(m_adjustments_reset_button, &QPushButton::clicked, this, [this]()
+    {
+        m_brightness_slider->setValue(0);
+        m_contrast_slider->setValue(0);
+    });
+    advanced_layout->addRow(QString(), m_adjustments_reset_button);
+
+    connect(m_brightness_slider, &QSlider::valueChanged, this, [this](int)
+    {
+        updateAdjustmentLabels();
+        saveAdjustmentSettings();
+        emit imageAdjustmentsChanged();
+    });
+    connect(m_contrast_slider, &QSlider::valueChanged, this, [this](int)
+    {
+        updateAdjustmentLabels();
+        saveAdjustmentSettings();
+        emit imageAdjustmentsChanged();
+    });
+    updateAdjustmentLabels();
 
     m_advanced_widget->setVisible(false);
     scan_layout->addWidget(m_advanced_widget);
@@ -558,4 +665,57 @@ ScanControlPanel::populatePageSizes()
 
     //Select A4 by default (or Auto if available)
     m_page_size_combo->setCurrentIndex(0);
+}
+
+void
+ScanControlPanel::loadAdjustmentSettings()
+{
+    int brightness = 0;
+    int contrast = 0;
+
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    if (settings)
+    {
+        const QString brightness_key = adjustmentSettingsKey(m_settings_device_name, "brightness");
+        const QString contrast_key = adjustmentSettingsKey(m_settings_device_name, "contrast");
+        if (!brightness_key.isEmpty())
+            brightness = clampAdjustmentValue(settings->variant(brightness_key, 0).toInt());
+        if (!contrast_key.isEmpty())
+            contrast = clampAdjustmentValue(settings->variant(contrast_key, 0).toInt());
+    }
+
+    {
+        QSignalBlocker brightness_blocker(m_brightness_slider);
+        QSignalBlocker contrast_blocker(m_contrast_slider);
+        m_brightness_slider->setValue(brightness);
+        m_contrast_slider->setValue(contrast);
+    }
+
+    updateAdjustmentLabels();
+}
+
+void
+ScanControlPanel::saveAdjustmentSettings() const
+{
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    if (!settings)
+        return;
+
+    const QString brightness_key = adjustmentSettingsKey(m_settings_device_name, "brightness");
+    const QString contrast_key = adjustmentSettingsKey(m_settings_device_name, "contrast");
+    if (brightness_key.isEmpty() || contrast_key.isEmpty())
+        return;
+
+    settings->setVariant(brightness_key, brightnessAdjustment());
+    settings->setVariant(contrast_key, contrastAdjustment());
+    settings->save();
+}
+
+void
+ScanControlPanel::updateAdjustmentLabels()
+{
+    if (m_brightness_value_label)
+        m_brightness_value_label->setText(QString::number(brightnessAdjustment()));
+    if (m_contrast_value_label)
+        m_contrast_value_label->setText(QString::number(contrastAdjustment()));
 }

@@ -29,6 +29,7 @@
 #include <QToolButton>
 #include <QLabel>
 #include <QGroupBox>
+#include <QSlider>
 #include <QVBoxLayout>
 
 #include "scan/scan_capabilities.hpp"
@@ -63,6 +64,15 @@ public:
 
     void
     setScanParameters(const ScanParameters &params);
+
+    void
+    setSettingsDeviceName(const QString &device_name);
+
+    int
+    brightnessAdjustment() const;
+
+    int
+    contrastAdjustment() const;
 
     void
     setScanControlsEnabled(bool enabled);
@@ -100,6 +110,9 @@ signals:
     void
     adfModeChanged(bool enabled);
 
+    void
+    imageAdjustmentsChanged();
+
 private slots:
 
     void
@@ -129,6 +142,12 @@ private:
     //Advanced scan settings
     QWidget *m_advanced_widget;
     QComboBox *m_page_size_combo;
+    QSlider *m_brightness_slider;
+    QLabel *m_brightness_value_label;
+    QSlider *m_contrast_slider;
+    QLabel *m_contrast_value_label;
+    QPushButton *m_adjustments_reset_button;
+    QString m_settings_device_name;
     bool m_advanced_visible;
 
     //Image Processing
@@ -158,6 +177,15 @@ private:
 
     void
     populatePageSizes();
+
+    void
+    loadAdjustmentSettings();
+
+    void
+    saveAdjustmentSettings() const;
+
+    void
+    updateAdjustmentLabels();
 };
 
 #endif //GUI_SCANCONTROLPANEL_HPP

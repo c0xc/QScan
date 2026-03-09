@@ -22,6 +22,7 @@
 
 #include <QImage>
 #include <QPolygonF>
+#include <QRgb>
 #include <QTransform>
 
 #include "document/scannedpage.hpp"
@@ -201,6 +202,18 @@ applyCropNorm(const QImage &input, const QRectF &crop_norm)
     return input.copy(r);
 }
 
+static int
+clampAdjustmentValue(int value)
+{
+    return qBound(-1000, value, 1000);
+}
+
+static QImage
+baseImageForThumbnail(const ScannedPage &page)
+{
+    return page.hasOriginalImage() ? page.originalImage() : page.rawImage();
+}
+
 } //namespace
 
 QImage
@@ -224,9 +237,15 @@ PageRenderer::renderEditImage(const ScannedPage &page)
 }
 
 QImage
+PageRenderer::renderPreviewImage(const ScannedPage &page)
+{
+    return applyImageAdjustments(renderEditImage(page), page.scanBrightness(), page.scanContrast());
+}
+
+QImage
 PageRenderer::renderProcessedImage(const ScannedPage &page)
 {
-    QImage img = renderEditImage(page);
+    QImage img = renderPreviewImage(page);
     if (img.isNull())
         return img;
 
@@ -240,6 +259,60 @@ PageRenderer::renderProcessedImage(const ScannedPage &page)
     }
 
     return applyCropNorm(img, page.cropRect());
+}
+
+QImage
+PageRenderer::renderThumbnailImage(const ScannedPage &page)
+{
+    return baseImageForThumbnail(page);
+}
+
+QImage
+PageRenderer::applyImageAdjustments(const QImage &image, int brightness, int contrast)
+{
+    if (image.isNull())
+        return QImage();
+
+    const int clamped_brightness = clampAdjustmentValue(brightness);
+    const int clamped_contrast = clampAdjustmentValue(contrast);
+    if (clamped_brightness == 0 && clamped_contrast == 0)
+        return image;
+
+    const double brightness_offset = ((double)clamped_brightness / 1000.0) * 255.0;
+    const double contrast_factor = qMax(0.0, 1.0 + ((double)clamped_contrast / 1000.0));
+
+    uchar lut[256];
+    for (int i = 0; i < 256; ++i)
+    {
+        const double adjusted = (((double)i - 127.5) * contrast_factor) + 127.5 + brightness_offset;
+        lut[i] = (uchar)qBound(0, qRound(adjusted), 255);
+    }
+
+    if (image.isGrayscale() && !image.hasAlphaChannel())
+    {
+        QImage out = image.convertToFormat(QImage::Format_Grayscale8);
+        for (int y = 0; y < out.height(); ++y)
+        {
+            uchar *line = out.scanLine(y);
+            for (int x = 0; x < out.width(); ++x)
+                line[x] = lut[line[x]];
+        }
+
+        return out;
+    }
+
+    QImage out = image.convertToFormat(image.hasAlphaChannel() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+    for (int y = 0; y < out.height(); ++y)
+    {
+        QRgb *line = reinterpret_cast<QRgb *>(out.scanLine(y));
+        for (int x = 0; x < out.width(); ++x)
+        {
+            const QRgb pixel = line[x];
+            line[x] = qRgba(lut[qRed(pixel)], lut[qGreen(pixel)], lut[qBlue(pixel)], qAlpha(pixel));
+        }
+    }
+
+    return out;
 }
 
 QRectF

@@ -115,6 +115,9 @@ private slots:
     onAdfModeChanged(bool enabled);
 
     void
+    onImageAdjustmentsChanged();
+
+    void
     onPreviewFrameReady(const QImage &image);
 
     void
@@ -245,6 +248,12 @@ private:
 
     void
     showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_norm);
+
+    QImage
+    pagePreviewDisplayImage(const ScannedPage &page) const;
+
+    QImage
+    livePreviewDisplayImage(const QImage &image) const;
 
     void
     startAutoCropAnalysisPlayback(const QVector<ScanCropDetector::DetectOptions::PresentationStep> &steps);

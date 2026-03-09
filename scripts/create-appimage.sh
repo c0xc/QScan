@@ -18,6 +18,8 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
 APPDIR="$PROJECT_DIR/AppDir"
 BINARY="$BUILD_DIR/qscan"
+APP_BINARY="$APPDIR/usr/bin/qscan"
+ANALYZE_BINARY="/tmp/qscan-appimage-qscan"
 
 # If the build disabled the GStreamer webcam backend, prefer using host GStreamer
 # for Qt Multimedia to avoid mixing bundled core libs with host plugins.
@@ -82,6 +84,9 @@ mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 # Copy binary
 echo "Copying binary..."
 cp "$BINARY" "$APPDIR/usr/bin/"
+chmod +x "$BINARY" "$APP_BINARY" 2>/dev/null || chmod +x "$APP_BINARY"
+cp "$APP_BINARY" "$ANALYZE_BINARY"
+chmod +x "$ANALYZE_BINARY"
 
 # Return 0 with a reason string when a library should stay host-side
 skip_reason_for_lib() {
@@ -287,7 +292,7 @@ echo "Bundling dependencies..."
 
 # Get all dependencies of the binary
 echo "  - Analyzing binary dependencies..."
-ldd "$BINARY" | grep "=>" | awk '{print $3}' | while read -r lib; do
+ldd "$ANALYZE_BINARY" | grep "=>" | awk '{print $3}' | while read -r lib; do
     if [ -n "$lib" ] && [ -f "$lib" ]; then
         libname=$(basename "$lib")
         if reason=$(skip_reason_for_lib "$libname"); then
@@ -303,9 +308,9 @@ done
 # Bundle libtiff privately for TIFF export support in the AppImage.
 # It must not live on the public AppImage library path because host SANE backends
 # can otherwise bind against the bundled copy and fail with ABI mismatches.
-if ldd "$BINARY" | grep -q "libtiff"; then
+if ldd "$ANALYZE_BINARY" | grep -q "libtiff"; then
     echo "  - TIFF support detected, bundling libtiff privately..."
-    ldd "$BINARY" | grep "=>" | awk '{print $3}' | while read -r lib; do
+    ldd "$ANALYZE_BINARY" | grep "=>" | awk '{print $3}' | while read -r lib; do
         if [ -n "$lib" ] && [ -f "$lib" ]; then
             libname=$(basename "$lib")
             case "$libname" in
@@ -333,7 +338,7 @@ for font in "${FONT_CANDIDATES[@]}"; do
 done
 
 # Check if OpenCV is linked (only bundle if actually used)
-if ldd "$BINARY" | grep -q "libopencv"; then
+if ldd "$ANALYZE_BINARY" | grep -q "libopencv"; then
     echo "  - OpenCV detected, bundling OpenCV modules..."
     # NOTE: This currently grabs most libopencv_* modules from the image
     # If OpenCV usage/modules change, consider restricting this to the actually needed libs
@@ -551,15 +556,17 @@ done
 
 if [ -n "$ICON_SRC" ]; then
     cp -f "$ICON_SRC" "$APPDIR/usr/share/icons/hicolor/256x256/apps/qscan.png"
+    cp -f "$ICON_SRC" "$APPDIR/qscan.png"
+    cp -f "$ICON_SRC" "$APPDIR/.DirIcon"
 else
     # Fallback: create a minimal valid PNG file (1x1 transparent pixel)
     printf '\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0a\x49\x44\x41\x54\x78\x9c\x63\x00\x01\x00\x00\x05\x00\x01\x0d\x0a\x2d\xb4\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82' > "$APPDIR/usr/share/icons/hicolor/256x256/apps/qscan.png"
+    cp -f "$APPDIR/usr/share/icons/hicolor/256x256/apps/qscan.png" "$APPDIR/qscan.png"
+    cp -f "$APPDIR/usr/share/icons/hicolor/256x256/apps/qscan.png" "$APPDIR/.DirIcon"
 fi
 
-# Copy desktop file and icon to AppDir root
+# Copy desktop file to AppDir root
 cp "$APPDIR/usr/share/applications/qscan.desktop" "$APPDIR/"
-ln -sf "usr/share/icons/hicolor/256x256/apps/qscan.png" "$APPDIR/qscan.png"
-ln -sf "usr/share/icons/hicolor/256x256/apps/qscan.png" "$APPDIR/.DirIcon"
 
 # Create AppRun script
 echo "Creating AppRun launcher..."
