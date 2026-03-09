@@ -28,6 +28,9 @@
 ScannedPage::ScannedPage()
            : m_rotation(0),
              m_crop_rect(0.0, 0.0, 1.0, 1.0),
+             m_has_pending_crop(false),
+             m_pending_crop_rect(0.0, 0.0, 1.0, 1.0),
+             m_lock_pending_crop(false),
              m_auto_crop_applied(false),
              m_scan_resolution_dpi(0),
              m_scan_area_mm(),
@@ -53,6 +56,9 @@ ScannedPage::ScannedPage(const QImage &img)
              m_camera_document_confidence(0.0),
              m_rotation(0),
              m_crop_rect(0.0, 0.0, 1.0, 1.0),
+             m_has_pending_crop(false),
+             m_pending_crop_rect(0.0, 0.0, 1.0, 1.0),
+             m_lock_pending_crop(false),
              m_auto_crop_applied(false),
              m_scan_resolution_dpi(0),
              m_scan_area_mm(),
@@ -292,10 +298,52 @@ ScannedPage::cropRect() const
     return m_crop_rect;
 }
 
+void
+ScannedPage::setPendingCrop(const QRectF &rect, bool lock_next_auto_crop)
+{
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    const QRectF clamped = rect.intersected(unit);
+    if (!clamped.isValid() || clamped == unit)
+    {
+        clearPendingCrop();
+        return;
+    }
+
+    m_pending_crop_rect = clamped;
+    m_has_pending_crop = true;
+    m_lock_pending_crop = lock_next_auto_crop;
+}
+
+void
+ScannedPage::clearPendingCrop()
+{
+    m_has_pending_crop = false;
+    m_pending_crop_rect = QRectF(0.0, 0.0, 1.0, 1.0);
+    m_lock_pending_crop = false;
+}
+
+bool
+ScannedPage::hasPendingCrop() const
+{
+    return m_has_pending_crop;
+}
+
+QRectF
+ScannedPage::pendingCrop() const
+{
+    return m_pending_crop_rect;
+}
+
+bool
+ScannedPage::lockPendingCrop() const
+{
+    return m_lock_pending_crop;
+}
+
 QPixmap
 ScannedPage::thumbnail(const QSize &size) const
 {
-    QImage img = processedImage();
+    QImage img = currentImage();
     return QPixmap::fromImage(img.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 }
 

@@ -40,6 +40,13 @@ class ScanPreviewWidget : public QGraphicsView
 
 public:
 
+    enum AnalysisBandState
+    {
+        AnalysisBandHidden,
+        AnalysisBandScanning,
+        AnalysisBandAccepted
+    };
+
     enum ZoomMode
     {
         FIT_TO_WINDOW,
@@ -108,6 +115,12 @@ public:
     QRectF
     cropRectNormalized() const;
 
+    void
+    setAnalysisBandNormalized(const QRectF &rect, AnalysisBandState state);
+
+    void
+    clearAnalysisBand();
+
 signals:
 
     void
@@ -157,6 +170,7 @@ private:
     QGraphicsPixmapItem *m_image_item;
     QGraphicsRectItem *m_placeholder_rect;
     QGraphicsRectItem *m_crop_rect_item;
+    QGraphicsRectItem *m_analysis_band_item;
     QGraphicsPathItem *m_crop_mask_item;
     QGraphicsPathItem *m_crop_mask_pattern_item;
     ZoomMode m_zoom_mode;
@@ -166,6 +180,8 @@ private:
     bool m_crop_hovered;
     bool m_crop_dragging;
     QRectF m_crop_rect_norm;
+    QRectF m_analysis_band_norm;
+    AnalysisBandState m_analysis_band_state;
     QRectF m_drag_start_rect_scene;
     QPointF m_drag_start_scene;
     Qt::CursorShape m_prev_cursor;
@@ -185,16 +201,25 @@ private:
     ensureCropOverlayItem();
 
     void
+    ensureAnalysisBandItem();
+
+    void
     ensureCropMaskItem();
 
     void
     updateCropOverlayGeometry();
 
     void
+    updateAnalysisBandGeometry();
+
+    void
     updateCropMaskGeometry();
 
     void
     updateCropOverlayPen();
+
+    void
+    updateAnalysisBandStyle();
 
     bool
     updateHoverState(const QPoint &view_pos);

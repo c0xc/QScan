@@ -21,11 +21,37 @@
 #ifndef SCAN_DOCUMENT_SIZE_HPP
 #define SCAN_DOCUMENT_SIZE_HPP
 
+#include <QList>
 #include <QString>
 #include <QSizeF>
 
+struct DocumentSizePreset
+{
+    QString paper_name;
+    QSizeF mm_size;
+    bool iso_216;
+
+    DocumentSizePreset()
+        : iso_216(false)
+    {
+    }
+
+    DocumentSizePreset(const QString &name, const QSizeF &size, bool is_iso_216)
+        : paper_name(name)
+        , mm_size(size)
+        , iso_216(is_iso_216)
+    {
+    }
+};
+
+const QList<DocumentSizePreset> &
+documentSizePresets();
+
 QString
 documentSizePaperNameForMm(const QSizeF &mm_size, qreal tolerance_mm = 2.0);
+
+QString
+documentSizeDisplayText(const QString &paper_name, const QSizeF &mm_size);
 
 QString
 documentSizeFormatMm(const QSizeF &mm_size);

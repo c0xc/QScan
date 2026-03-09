@@ -42,6 +42,7 @@ SOURCES += \
     src/processing_camera_crop_detector.cpp \
     src/scan_scanner_source.cpp \
     src/scan_scanner_backend_sane.cpp \
+    src/scan_document_size.cpp \
     src/scan_webcam_source.cpp \
     src/scan_mobile_source.cpp \
     src/scan_scan_manager.cpp \
@@ -66,6 +67,7 @@ HEADERS += \
     inc/scan/scan_source.hpp \
     inc/scan/scanner_backend.hpp \
     inc/scan/scanner_source.hpp \
+    inc/scan/document_size.hpp \
     inc/scan/webcam_backend.hpp \
     inc/scan/webcam_source.hpp \
     inc/scan/scan_manager.hpp \

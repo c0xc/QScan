@@ -86,16 +86,33 @@
  *  fuer die gesamte imaginierte Scanlinie (gesampelte Punkte),
  *  z.B. Papier-Delta, Ink-Signal, Aktiv-Flag
  * -isSignificantRun(...):
- *  Bewertet mehrere aufeinanderfolgende Signale im Sweep
+ *  Bewertet mehrere aufeinanderfolgende Signale im Bandscan
  *  (Fenster/Run-Logik), um Staub-Einzeltreffer auszufiltern
  * -detectEdgeWithFallback(...):
  *  Steuert die Reihenfolge: zuerst Papierkante probieren,
  *  bei zu schwacher Evidenz auf Inhaltskante gehen
  *
  * Wichtiger Punkt:
- * Es werden nicht alle Rohdeltas gespeichert, sondern pro Sweep-Position
+ * Es werden nicht alle Rohdeltas gespeichert, sondern pro Bandposition
  * nur "detektierte"/verdichtete Signale. Genau das reicht aus,
  * um spaeter Signifikanz fuer das Gesamtbild zu beurteilen.
+ *
+ * PHILLICHTBAND - Philip, 2026-03-08
+ *
+ * Eine weitere Verfeinerung erscheint mir sinnvoll: statt die imaginierte
+ * Scanlinie nur als 1 Pixel breite Linie zu betrachten, kann man sie als
+ * kleines Lichtband auffassen, etwa 10 Pixel breit.
+ *
+ * Die Grundidee ist, dass ein einzelner schwarzer Punkt am Ende einer
+ * laengeren Textzeile sonst leicht wie Staub wirkt, wenn genau an der
+ * aktuellen Position nur ein einzelner Bildpunkt ueber dem Schwellwert
+ * liegt. Mit einem Lichtband fragt man nicht mehr nur: "Ist genau hier
+ * etwas?", sondern eher: "Ist in den naechsten wenigen Pixeln genug, um
+ * das als zusammengehoeriges Signal zu werten?"
+ *
+ * Fuer Staub sollte die Antwort meist Nein sein, fuer Text oder Grafik
+ * eher Ja. Das waere also keine voellig andere Logik, sondern dieselbe
+ * Suche mit robusterer lokaler Zusammenfassung.
  */
 
 #include <algorithm>
@@ -108,6 +125,15 @@
 
 namespace
 {
+
+using PresentationStep = ScanCropDetector::DetectOptions::PresentationStep;
+
+int
+deltaFromPercent(qreal percent)
+{
+    const qreal clamped = qBound((qreal)0.0, percent, (qreal)100.0);
+    return qBound(1, (int)qRound(clamped * 255.0 / 100.0), 255);
+}
 
 //==============================================================================
 //Helper: edge background sampling and content detection
@@ -126,9 +152,12 @@ class DetectionHelper
 public:
 
     explicit
-    DetectionHelper(const QImage &input, const ScanCropDetector::Config &cfg)
+    DetectionHelper(const QImage &input,
+                    const ScanCropDetector::Config &cfg,
+                    const std::function<void(const PresentationStep &)> &presentation_callback)
         : m_input(input),
           m_config(cfg),
+          m_presentation_callback(presentation_callback),
           m_full(input.isNull() ? QRect() : input.rect()),
           m_work(prepareWorkImage(input, cfg)),
           m_w(m_work.width()),
@@ -158,10 +187,15 @@ public:
         if (m_w <= 0 || m_h <= 0)
             return QRect();
 
-        //Find content edges
-        const int top = findTopEdge(delta);
+        //For the current flatbed target case we assume the sheet is pushed into
+        //the scanner's top-left corner. In that mode top/left are anchored and
+        //only bottom/right need active border search.
+        //The old top/left bandscan helpers remain available behind the config
+        //flag so we can re-enable the generalized 4-side search later
+        //without losing code.
+        const int top = m_config.assume_topleft_placement ? 0 : findTopEdge(delta);
         const int bottom = findBottomEdge(delta);
-        const int left = findLeftEdge(delta);
+        const int left = m_config.assume_topleft_placement ? 0 : findLeftEdge(delta);
         const int right = findRightEdge(delta);
 
         if (top < 0 || bottom < 0 || left < 0 || right < 0)
@@ -273,10 +307,18 @@ private:
 
         const int step_x = qMax(1, m_w / 240);
         const int step_y = qMax(1, m_h / 240);
+        const int inset = edgeIgnoreMargin();
+        const int top_y = 0;
+        const int bottom_y = qMax(0, m_h - 1 - inset);
+        const int left_x = 0;
+        const int right_x = qMax(0, m_w - 1 - inset);
 
-        //Sample top and bottom edges
-        const QRgb *top_row = reinterpret_cast<const QRgb *>(m_work.constScanLine(0));
-        const QRgb *bottom_row = reinterpret_cast<const QRgb *>(m_work.constScanLine(m_h - 1));
+        //For the current top-left placement target, bottom/right are the free-glass
+        //sides and may carry a dark scanner-edge stripe on the outermost pixels.
+        //Sample those backgrounds slightly inward so the border stripe does not
+        //become the reference brightness for the actual bandscan.
+        const QRgb *top_row = reinterpret_cast<const QRgb *>(m_work.constScanLine(top_y));
+        const QRgb *bottom_row = reinterpret_cast<const QRgb *>(m_work.constScanLine(bottom_y));
         for (int x = 0; x < m_w; x += step_x)
         {
             top_samples.push_back(qGray(top_row[x]));
@@ -287,8 +329,8 @@ private:
         for (int y = 0; y < m_h; y += step_y)
         {
             const QRgb *row = reinterpret_cast<const QRgb *>(m_work.constScanLine(y));
-            left_samples.push_back(qGray(row[0]));
-            right_samples.push_back(qGray(row[m_w - 1]));
+            left_samples.push_back(qGray(row[left_x]));
+            right_samples.push_back(qGray(row[right_x]));
         }
 
         bg.top = medianOr(top_samples, 255);
@@ -299,104 +341,123 @@ private:
     }
 
     //==============================================================================
-    //Content detection (row/column scanning)
+    //Entscheidung Teil 1 und 2: aktuelles Lichtband auswerten
     //==============================================================================
 
-    //Signalzusammenfassung einer einzelnen imaginaeren Scanlinie
-    //detected_points: Anzahl gesampelter Punkte mit |delta| > Schwellwert
-    //sampled_points: Anzahl gesampelter Punkte auf dieser Linie
-    //longest_hit_run: Laengste zusammenhaengende Treffer-Serie auf der Linie
-    //has_relevant_activity: Gesamtentscheidung, ob genug signifikante Delta-Treffer
-    //auf dieser aktuellen Scanlinienposition gefunden wurden
+    //Signal fuer genau eine aktuelle Bandposition
+    //detected_points: wie viele gesampelte Punkte im Lichtband Delta zeigen
+    //sampled_points: wie viele Punkte insgesamt auf diesem Lichtband geprueft wurden
+    //has_relevant_activity: Entscheidung fuer diese eine aktuelle Bandposition
     struct LineDeltaInfo
     {
         int detected_points = 0;
         int sampled_points = 0;
-        int longest_hit_run = 0;
         bool has_relevant_activity = false;
     };
 
     bool
-    hasEnoughContent(int content_pixels, int total_samples) const
+    hasEnoughBandHits(int content_pixels, int total_samples) const
     {
         if (total_samples <= 0)
             return true;
 
         const qreal ratio = (qreal)content_pixels / (qreal)total_samples;
-        return (content_pixels >= m_config.min_content_pixels)
-            && (ratio >= m_config.min_content_ratio);
+        if ((content_pixels >= m_config.min_content_pixels)
+            && (ratio >= m_config.min_content_ratio))
+            return true;
+
+        //Bei Quittungen kann die Papierkante unsichtbar sein
+        //Dann muss schon eine einzelne Textlinie als Stopp-Signal reichen
+        const int sparse_hits = qMax(2, m_config.min_content_pixels);
+        return content_pixels >= sparse_hits;
     }
 
-    bool
-    hasStableRun(int run_length) const
+    int
+    bandWidth() const
     {
-        //Lauflaengen-Entscheidung im Kantenlauf:
-        //"stable run" bedeutet genug aufeinanderfolgende Treffer-Positionen
-        //(nicht zu verwechseln mit has_relevant_activity pro einzelner Scanlinienposition)
-        return run_length >= m_config.min_run_length;
+        return qMax(1, m_config.line_band_width_px);
     }
 
-    bool
-    hasSignificantHitWindow(int hits_in_window, int min_hits) const
+    int
+    edgeIgnoreMargin() const
     {
-        //Fenster-Entscheidung fuer sparse fallback
-        //sollte zentral und testbar bleiben
-        return hits_in_window >= min_hits;
+        return qMax(0, qMax(m_config.edge_margin_px, bandWidth()));
+    }
+
+    int
+    bandStart(int center, int limit) const
+    {
+        if (limit <= 0)
+            return 0;
+
+        const int width = qMin(limit, bandWidth());
+        int start = center - width / 2;
+        if (start < 0)
+            start = 0;
+        if (start + width > limit)
+            start = limit - width;
+        return qMax(0, start);
     }
 
     LineDeltaInfo
     sampleHorizontalLine(int y, int bg_value, int delta) const
     {
-        //Imaginaere Scanlinie horizontal: y ist fix, x laeuft ueber das Bild
+        //Teil 1: pro x-Punkt pruefen, ob irgendwo im horizontalen Lichtband Aktivitaet ist
+        //Teil 2: zaehlen, ob dieses Lichtband insgesamt genug Treffer hat
         LineDeltaInfo s;
-        const QRgb *row = reinterpret_cast<const QRgb *>(m_work.constScanLine(y));
-        int run = 0;
+        const int band_y0 = bandStart(y, m_h);
+        const int band_y1 = qMin(m_h - 1, band_y0 + bandWidth() - 1);
 
         for (int x = 0; x < m_w; x += m_stride_x)
         {
-            const bool hit = qAbs(qGray(row[x]) - bg_value) > delta;
+            bool hit = false;
+            for (int band_y = band_y0; band_y <= band_y1; ++band_y)
+            {
+                const QRgb *row = reinterpret_cast<const QRgb *>(m_work.constScanLine(band_y));
+                if (qAbs(qGray(row[x]) - bg_value) > delta)
+                {
+                    hit = true;
+                    break;
+                }
+            }
+
             s.sampled_points++;
             if (hit)
-            {
                 s.detected_points++;
-                run++;
-                s.longest_hit_run = qMax(s.longest_hit_run, run);
-            }
-            else
-            {
-                run = 0;
-            }
         }
 
-        s.has_relevant_activity = hasEnoughContent(s.detected_points, s.sampled_points);
+        s.has_relevant_activity = hasEnoughBandHits(s.detected_points, s.sampled_points);
         return s;
     }
 
     LineDeltaInfo
     sampleVerticalLine(int x, int bg_value, int delta) const
     {
-        //Imaginaere Scanlinie vertikal: x ist fix, y laeuft ueber das Bild
+        //Teil 1: pro y-Punkt pruefen, ob irgendwo im vertikalen Lichtband Aktivitaet ist
+        //Teil 2: zaehlen, ob dieses Lichtband insgesamt genug Treffer hat
         LineDeltaInfo s;
-        int run = 0;
+        const int band_x0 = bandStart(x, m_w);
+        const int band_x1 = qMin(m_w - 1, band_x0 + bandWidth() - 1);
 
         for (int y = 0; y < m_h; y += m_stride_y)
         {
             const QRgb *row = reinterpret_cast<const QRgb *>(m_work.constScanLine(y));
-            const bool hit = qAbs(qGray(row[x]) - bg_value) > delta;
+            bool hit = false;
+            for (int band_x = band_x0; band_x <= band_x1; ++band_x)
+            {
+                if (qAbs(qGray(row[band_x]) - bg_value) > delta)
+                {
+                    hit = true;
+                    break;
+                }
+            }
+
             s.sampled_points++;
             if (hit)
-            {
                 s.detected_points++;
-                run++;
-                s.longest_hit_run = qMax(s.longest_hit_run, run);
-            }
-            else
-            {
-                run = 0;
-            }
         }
 
-        s.has_relevant_activity = hasEnoughContent(s.detected_points, s.sampled_points);
+        s.has_relevant_activity = hasEnoughBandHits(s.detected_points, s.sampled_points);
         return s;
     }
 
@@ -412,176 +473,101 @@ private:
         return sampleVerticalLine(x, bg_value, delta).has_relevant_activity;
     }
 
-    int
-    colContentHits(int x, int bg_value, int delta) const
+    void
+    emitPresentationStep(PresentationStep::Edge edge,
+                         const QRect &work_band_rect,
+                         int delta,
+                         const LineDeltaInfo &info,
+                         bool stopped) const
     {
-        return sampleVerticalLine(x, bg_value, delta).detected_points;
+        if (!m_presentation_callback)
+            return;
+
+        PresentationStep step;
+        step.edge = edge;
+        step.band_rect = mapWorkBandToInput(work_band_rect);
+        step.delta = delta;
+        step.detected_points = info.detected_points;
+        step.sampled_points = info.sampled_points;
+        step.accepted = stopped;
+        step.stopped = stopped;
+        m_presentation_callback(step);
     }
 
-    int
-    rowContentHits(int y, int bg_value, int delta) const
+    bool
+    shouldIgnoreEdgeHit(PresentationStep::Edge edge, int pos) const
     {
-        return sampleHorizontalLine(y, bg_value, delta).detected_points;
-    }
+        const int margin = edgeIgnoreMargin();
+        if (margin <= 0)
+            return false;
 
-    QVector<quint8>
-    buildVerticalHitFlags(int bg_value, int delta) const
-    {
-        //Trefferkarte pro x-Position fuer vertikale Scanlinien
-        QVector<quint8> hit_flags(m_w, 0);
-        for (int x = 0; x < m_w; x++)
+        //With the current top-left placement target, top/left are anchored
+        //document sides and only bottom/right are treated as free-glass sides
+        switch (edge)
         {
-            const int hits = colContentHits(x, bg_value, delta);
-            if (hits >= m_config.min_content_pixels)
-                hit_flags[x] = 1;
-        }
-        return hit_flags;
-    }
+            case PresentationStep::Edge::Top:
+                return false;
 
-    QVector<quint8>
-    buildHorizontalHitFlags(int bg_value, int delta) const
-    {
-        //Trefferkarte pro y-Position fuer horizontale Scanlinien
-        QVector<quint8> hit_flags(m_h, 0);
-        for (int y = 0; y < m_h; y++)
-        {
-            const int hits = rowContentHits(y, bg_value, delta);
-            if (hits >= m_config.min_content_pixels)
-                hit_flags[y] = 1;
-        }
-        return hit_flags;
-    }
+            case PresentationStep::Edge::Bottom:
+                return pos >= (m_h - 1 - margin);
 
-    int
-    findEdgeWindowedFromStart(const QVector<quint8> &hit_flags, int min_hits) const
-    {
-        const int n = hit_flags.size();
-        if (n <= 0)
-            return -1;
+            case PresentationStep::Edge::Left:
+                return false;
 
-        const int window = qMax(24, m_config.min_run_length * 8);
-        if (window >= n)
-            return -1;
-
-        int sum = 0;
-        for (int p = 0; p < n; p++)
-        {
-            sum += hit_flags[p];
-
-            const int remove_idx = p - window;
-            if (remove_idx >= 0)
-                sum -= hit_flags[remove_idx];
-
-            const int left = p - window + 1;
-            if (left < 0)
-                continue;
-
-            if (hasSignificantHitWindow(sum, min_hits))
-            {
-                for (int q = left; q <= p; q++)
-                {
-                    if (hit_flags[q] != 0)
-                        return q;
-                }
-            }
+            case PresentationStep::Edge::Right:
+                return pos >= (m_w - 1 - margin);
         }
 
-        return -1;
+        return false;
     }
 
-    int
-    findEdgeWindowedFromEnd(const QVector<quint8> &hit_flags, int min_hits) const
+    bool
+    shouldIgnoreEdgeBand(PresentationStep::Edge edge, const QRect &work_band_rect) const
     {
-        const int n = hit_flags.size();
-        if (n <= 0)
-            return -1;
+        const int margin = edgeIgnoreMargin();
+        if (margin <= 0 || !work_band_rect.isValid() || work_band_rect.isNull())
+            return false;
 
-        const int window = qMax(24, m_config.min_run_length * 8);
-        if (window >= n)
-            return -1;
-
-        int sum = 0;
-        for (int p = n - 1; p >= 0; p--)
+        switch (edge)
         {
-            sum += hit_flags[p];
+            case PresentationStep::Edge::Top:
+                return false;
 
-            const int remove_idx = p + window;
-            if (remove_idx < n)
-                sum -= hit_flags[remove_idx];
+            case PresentationStep::Edge::Bottom:
+                return work_band_rect.bottom() >= (m_h - margin);
 
-            const int right = p + window - 1;
-            if (right >= n)
-                continue;
+            case PresentationStep::Edge::Left:
+                return false;
 
-            if (hasSignificantHitWindow(sum, min_hits))
-            {
-                for (int q = right; q >= p; q--)
-                {
-                    if (hit_flags[q] != 0)
-                        return q;
-                }
-            }
+            case PresentationStep::Edge::Right:
+                return work_band_rect.right() >= (m_w - margin);
         }
 
-        return -1;
+        return false;
     }
 
     //==============================================================================
-    //Edge finding (scan from each side until content found)
+    //Entscheidung Teil 3: aktive Suchseiten vom Rand zur Mitte laufen lassen
+    //Im aktuellen Top-Left-Modus suchen wir praktisch nur Bottom/Right aktiv
+    //und stoppen pro Suchseite beim ersten relevanten Lichtband
     //==============================================================================
-
-    int
-    findTopEdgeStrict(int delta) const
-    {
-        //Kantenlauf A: obere Kante -> Bildmitte (durchgehende Treffer)
-        //imaginare Scanlinie pro Schritt: horizontal (fixes y)
-        int run = 0;
-        for (int y = 0; y < m_h; y++)
-        {
-            if (rowHasContent(y, m_bg.top, delta))
-            {
-                run++;
-                if (hasStableRun(run))
-                    return y - run + 1;
-            }
-            else
-            {
-                run = 0;
-            }
-        }
-        return -1;
-    }
 
     int
     findTopEdge(int delta) const
     {
-        //Controller fuer obere Kante
-        const int strict_edge = findTopEdgeStrict(delta);
-        if (strict_edge >= 0)
-            return strict_edge;
-
-        const QVector<quint8> hit_flags = buildHorizontalHitFlags(m_bg.top, delta);
-        const int min_hits = qMax(m_config.min_run_length, qMax(24, m_config.min_run_length * 8) / 5);
-        return findEdgeWindowedFromStart(hit_flags, min_hits);
-    }
-
-    int
-    findBottomEdgeStrict(int delta) const
-    {
-        //Kantenlauf A: untere Kante -> Bildmitte (durchgehende Treffer)
-        //imaginare Scanlinie pro Schritt: horizontal (fixes y)
-        int run = 0;
-        for (int y = m_h - 1; y >= 0; y--)
+        for (int y = 0; y < m_h; y++)
         {
-            if (rowHasContent(y, m_bg.bottom, delta))
+            const LineDeltaInfo info = sampleHorizontalLine(y, m_bg.top, delta);
+            const QRect band_rect(0, bandStart(y, m_h), m_w, qMin(m_h, bandWidth()));
+            const bool stopped = info.has_relevant_activity && !shouldIgnoreEdgeBand(PresentationStep::Edge::Top, band_rect);
+            emitPresentationStep(PresentationStep::Edge::Top,
+                                 band_rect,
+                                 delta,
+                                 info,
+                                 stopped);
+            if (stopped)
             {
-                run++;
-                if (hasStableRun(run))
-                    return y + run - 1;
-            }
-            else
-            {
-                run = 0;
+                return y;
             }
         }
         return -1;
@@ -590,33 +576,21 @@ private:
     int
     findBottomEdge(int delta) const
     {
-        //Controller fuer untere Kante
-        const int strict_edge = findBottomEdgeStrict(delta);
-        if (strict_edge >= 0)
-            return strict_edge;
-
-        const QVector<quint8> hit_flags = buildHorizontalHitFlags(m_bg.bottom, delta);
-        const int min_hits = qMax(m_config.min_run_length, qMax(24, m_config.min_run_length * 8) / 5);
-        return findEdgeWindowedFromEnd(hit_flags, min_hits);
-    }
-
-    int
-    findLeftEdgeStrict(int delta) const
-    {
-        //Kantenlauf A: linke Kante -> Bildmitte (durchgehende Treffer)
-        //imaginare Scanlinie pro Schritt: vertikal (fixes x)
-        int run = 0;
-        for (int x = 0; x < m_w; x++)
+        for (int y = m_h - 1; y >= 0; y--)
         {
-            if (colHasContent(x, m_bg.left, delta))
+            const int band_y0 = bandStart(y, m_h);
+            const int band_y1 = qMin(m_h - 1, band_y0 + bandWidth() - 1);
+            const LineDeltaInfo info = sampleHorizontalLine(y, m_bg.bottom, delta);
+            const QRect band_rect(0, band_y0, m_w, band_y1 - band_y0 + 1);
+            const bool stopped = info.has_relevant_activity && !shouldIgnoreEdgeBand(PresentationStep::Edge::Bottom, band_rect);
+            emitPresentationStep(PresentationStep::Edge::Bottom,
+                                 band_rect,
+                                 delta,
+                                 info,
+                                 stopped);
+            if (stopped)
             {
-                run++;
-                if (hasStableRun(run))
-                    return x - run + 1;
-            }
-            else
-            {
-                run = 0;
+                return y;
             }
         }
         return -1;
@@ -625,33 +599,21 @@ private:
     int
     findLeftEdge(int delta) const
     {
-        //Controller fuer linke Kante
-        const int strict_edge = findLeftEdgeStrict(delta);
-        if (strict_edge >= 0)
-            return strict_edge;
-
-        const QVector<quint8> hit_flags = buildVerticalHitFlags(m_bg.left, delta);
-        const int min_hits = qMax(m_config.min_run_length, qMax(24, m_config.min_run_length * 8) / 5);
-        return findEdgeWindowedFromStart(hit_flags, min_hits);
-    }
-
-    int
-    findRightEdgeStrict(int delta) const
-    {
-        //Kantenlauf A: rechte Kante -> Bildmitte (durchgehende Treffer)
-        //imaginare Scanlinie pro Schritt: vertikal (fixes x)
-        int run = 0;
-        for (int x = m_w - 1; x >= 0; x--)
+        for (int x = 0; x < m_w; x++)
         {
-            if (colHasContent(x, m_bg.right, delta))
+            const int band_x0 = bandStart(x, m_w);
+            const int band_x1 = qMin(m_w - 1, band_x0 + bandWidth() - 1);
+            const LineDeltaInfo info = sampleVerticalLine(x, m_bg.left, delta);
+            const QRect band_rect(band_x0, 0, band_x1 - band_x0 + 1, m_h);
+            const bool stopped = info.has_relevant_activity && !shouldIgnoreEdgeBand(PresentationStep::Edge::Left, band_rect);
+            emitPresentationStep(PresentationStep::Edge::Left,
+                                 band_rect,
+                                 delta,
+                                 info,
+                                 stopped);
+            if (stopped)
             {
-                run++;
-                if (hasStableRun(run))
-                    return x + run - 1;
-            }
-            else
-            {
-                run = 0;
+                return x;
             }
         }
         return -1;
@@ -660,15 +622,24 @@ private:
     int
     findRightEdge(int delta) const
     {
-        //Controller fuer rechte Kante:
-        //1) durchgehende Treffer, 2) unterbrochene Treffer per Fenster
-        const int strict_edge = findRightEdgeStrict(delta);
-        if (strict_edge >= 0)
-            return strict_edge;
-
-        const QVector<quint8> hit_flags = buildVerticalHitFlags(m_bg.right, delta);
-        const int min_hits = qMax(m_config.min_run_length, qMax(24, m_config.min_run_length * 8) / 5);
-        return findEdgeWindowedFromEnd(hit_flags, min_hits);
+        for (int x = m_w - 1; x >= 0; x--)
+        {
+            const int band_x0 = bandStart(x, m_w);
+            const int band_x1 = qMin(m_w - 1, band_x0 + bandWidth() - 1);
+            const LineDeltaInfo info = sampleVerticalLine(x, m_bg.right, delta);
+            const QRect band_rect(band_x0, 0, band_x1 - band_x0 + 1, m_h);
+            const bool stopped = info.has_relevant_activity && !shouldIgnoreEdgeBand(PresentationStep::Edge::Right, band_rect);
+            emitPresentationStep(PresentationStep::Edge::Right,
+                                 band_rect,
+                                 delta,
+                                 info,
+                                 stopped);
+            if (stopped)
+            {
+                return x;
+            }
+        }
+        return -1;
     }
 
     //==============================================================================
@@ -709,8 +680,23 @@ private:
         return mapped;
     }
 
+    QRect
+    mapWorkBandToInput(const QRect &work_rect) const
+    {
+        const qreal sx = (qreal)m_input.width() / (qreal)m_w;
+        const qreal sy = (qreal)m_input.height() / (qreal)m_h;
+
+        QRect mapped;
+        mapped.setX((int)qFloor(work_rect.x() * sx));
+        mapped.setY((int)qFloor(work_rect.y() * sy));
+        mapped.setWidth((int)qCeil(work_rect.width() * sx));
+        mapped.setHeight((int)qCeil(work_rect.height() * sy));
+        return mapped.intersected(m_full);
+    }
+
     const QImage &m_input;
     const ScanCropDetector::Config &m_config;
+    const std::function<void(const PresentationStep &)> &m_presentation_callback;
     const QRect m_full;
     const QImage m_work;
     const int m_w;
@@ -727,11 +713,17 @@ private:
 //==============================================================================
 
 ScanCropDetector::Config::Config()
-        : delta_levels({22, 18, 14, 10, 8, 6}),
-            confident_threshold(14),
+    : delta_levels({deltaFromPercent(8.6),
+            deltaFromPercent(7.1),
+            deltaFromPercent(5.5),
+            deltaFromPercent(3.9),
+            deltaFromPercent(3.1),
+            deltaFromPercent(2.4)}),
+        confident_threshold(deltaFromPercent(5.5)),
             min_content_pixels(3),
             min_content_ratio(0.08),
-            min_run_length(3),
+            line_band_width_px(10),
+            assume_topleft_placement(true),
             max_work_dimension(2200),
             stride_divisor(120),
             rect_equality_epsilon(0.01),
@@ -739,7 +731,7 @@ ScanCropDetector::Config::Config()
             min_crop_size_px(60),
             min_crop_size_divisor(20),
             min_trim_threshold(2),
-            edge_margin_px(0),
+            edge_margin_px(10),
             edge_sample_divisor(240),
             edge_sample_reserve(512),
             edge_background_fallback(255),
@@ -802,17 +794,29 @@ ScanCropDetector::profileConfig(Profile profile)
     Config cfg;
 
     //Apply profile-specific threshold presets
+    //delta thresholds are grayscale-difference percentages converted to 0..255
     switch (profile)
     {
         case Profile::LowContrast:
-            cfg.delta_levels = {16, 12, 10, 8, 6, 5, 4};
-            cfg.confident_threshold = 10;
+            cfg.delta_levels = {deltaFromPercent(6.3),
+                                deltaFromPercent(4.7),
+                                deltaFromPercent(3.9),
+                                deltaFromPercent(3.1),
+                                deltaFromPercent(2.4),
+                                deltaFromPercent(2.0),
+                                deltaFromPercent(1.6)};
+            cfg.confident_threshold = deltaFromPercent(3.9);
             cfg.min_content_ratio = 0.06;
             break;
 
         case Profile::DarkBorder:
-            cfg.delta_levels = {26, 22, 18, 14, 12, 10};
-            cfg.confident_threshold = 18;
+            cfg.delta_levels = {deltaFromPercent(10.2),
+                                deltaFromPercent(8.6),
+                                deltaFromPercent(7.1),
+                                deltaFromPercent(5.5),
+                                deltaFromPercent(4.7),
+                                deltaFromPercent(3.9)};
+            cfg.confident_threshold = deltaFromPercent(7.1);
             cfg.min_content_ratio = 0.1;
             break;
 
@@ -830,21 +834,38 @@ ScanCropDetector::profileConfig(Profile profile)
 ScanCropDetector::DetectionResult
 ScanCropDetector::detect(const QImage &input, const DetectOptions &options) const
 {
-    return detectBorders(input, options.hint ? &*options.hint : nullptr);
+    ScanCropDetector detector(options.config_override.has_value() ? *options.config_override : m_config);
+    return detector.detectBorders(input,
+                                  options.hint ? &*options.hint : nullptr,
+                                  options.presentation_callback);
 }
 
 ScanCropDetector::DetectionResult
 ScanCropDetector::detectBorders(const QImage &input, const QPointF *hint) const
 {
+    return detectBorders(input, hint, {});
+}
+
+ScanCropDetector::DetectionResult
+ScanCropDetector::detectBorders(const QImage &input,
+                                const QPointF *hint,
+                                const std::function<void(const PresentationStep &)> &presentation_callback) const
+{
     DetectionResult out;
 
     //Validate source image and helper context
     if (input.isNull() || input.width() <= 0 || input.height() <= 0)
+    {
+        out.status = DetectionStatus::InvalidInput;
         return out;
+    }
 
-    const DetectionHelper helper(input, m_config);
+    const DetectionHelper helper(input, m_config, presentation_callback);
     if (!helper.isValid())
+    {
+        out.status = DetectionStatus::InvalidInput;
         return out;
+    }
 
     const QRect full = helper.fullRect();
 
@@ -861,8 +882,12 @@ ScanCropDetector::detectBorders(const QImage &input, const QPointF *hint) const
     QVector<QRect> unique;
     unique.reserve(8);
     bool have_confident = false;
+    bool have_best = false;
+    int best_delta = 0;
 
-    //Sweep configured delta levels and keep unique candidates
+    //Try configured delta levels from strong to weak and keep unique candidates
+    //The first valid unique candidate is preferred; weaker thresholds often
+    //expand the crop back toward the full frame on noisy scanner edges
     for (int delta : m_config.delta_levels)
     {
         const QRect cand = helper.detectWithDelta(delta);
@@ -872,8 +897,18 @@ ScanCropDetector::detectBorders(const QImage &input, const QPointF *hint) const
         if (hint && !cand.intersects(hintRegion))
             continue;
 
-        helper.addUnique(unique, cand);
-        if (delta >= m_config.confident_threshold && !cand.isNull())
+        const bool added = helper.addUnique(unique, cand);
+        if (!added)
+            continue;
+
+        if (!have_best)
+        {
+            out.best = cand;
+            best_delta = delta;
+            have_best = true;
+        }
+
+        if (delta >= m_config.confident_threshold)
             have_confident = true;
     }
 
@@ -882,20 +917,14 @@ ScanCropDetector::detectBorders(const QImage &input, const QPointF *hint) const
     {
         out.best = full;
         out.confident = false;
+        out.status = DetectionStatus::NoCandidate;
         return out;
     }
 
-    //Pick the largest candidate as best and return all candidates
-    std::sort(unique.begin(), unique.end(), [](const QRect &a, const QRect &b)
-    {
-        const qint64 aa = (qint64)a.width() * (qint64)a.height();
-        const qint64 bb = (qint64)b.width() * (qint64)b.height();
-        return aa > bb;
-    });
-
-    out.best = unique[0];
     out.candidates = unique;
-    out.confident = have_confident;
+    out.best_delta = best_delta;
+    out.confident = have_best && (best_delta >= m_config.confident_threshold);
+    out.status = DetectionStatus::CandidateDetected;
     return out;
 }
 

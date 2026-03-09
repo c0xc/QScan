@@ -30,6 +30,7 @@
 #include <QImage>
 #include <QPointF>
 #include <QRectF>
+#include <QVector>
 
 #include <optional>
 
@@ -42,6 +43,8 @@
 #include "gui/scanpreviewwidget.hpp"
 #include "gui/pagelistwidget.hpp"
 #include "gui/scancontrolpanel.hpp"
+
+class QTimer;
 
 /**
  * Main scanning window.
@@ -106,6 +109,9 @@ private slots:
     onNextCropRequested();
 
     void
+    onAutoCropAnalysisRequested();
+
+    void
     onAdfModeChanged(bool enabled);
 
     void
@@ -122,6 +128,9 @@ private slots:
 
     void
     onPreviewHintPointClicked(const QPointF &normalized_pos);
+
+    void
+    onAutoCropAnalysisStep();
 
 private:
 
@@ -151,10 +160,14 @@ private:
     int m_current_page_index;
     int m_auto_crop_tuning_level;
     ScanCropDetector::Config m_auto_crop_base_config;
+    QTimer *m_auto_crop_analysis_timer;
+    QVector<ScanCropDetector::DetectOptions::PresentationStep> m_auto_crop_analysis_steps;
+    int m_auto_crop_analysis_step_index;
 
     //Preview state (for sources where no document page exists yet)
     QImage m_last_preview_image;
     QRectF m_last_preview_crop_rect_norm;
+    bool m_preview_crop_pending_for_scan;
 
     //Scan-session state: map backend page_number -> document page index
     int m_scan_session_base_index;
@@ -203,6 +216,17 @@ private:
     QRectF
     detectAutoCropRectNorm(const QImage &image, const std::optional<QPointF> &hint = std::nullopt) const;
 
+    ScanCropDetector::DetectionResult
+    detectAutoCropResult(const QImage &image,
+                         const std::optional<QPointF> &hint = std::nullopt,
+                         QVector<ScanCropDetector::DetectOptions::PresentationStep> *presentation_steps = 0,
+                         int forced_delta = 0) const;
+
+    QRectF
+    normalizedCropFromResult(const ScanCropDetector::DetectionResult &result,
+                             const QImage &image,
+                             bool *used_low_confidence = 0) const;
+
     bool
     applyCameraAutoCrop(ScannedPage &page);
 
@@ -216,7 +240,16 @@ private:
     cropOverlayRectForPage(const ScannedPage &page) const;
 
     void
+    commitVisibleCrop();
+
+    void
     showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_norm);
+
+    void
+    startAutoCropAnalysisPlayback(const QVector<ScanCropDetector::DetectOptions::PresentationStep> &steps);
+
+    void
+    stopAutoCropAnalysisPlayback();
 
     void
     setPreviewActionIdle();

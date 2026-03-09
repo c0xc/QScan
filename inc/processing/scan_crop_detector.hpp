@@ -21,6 +21,7 @@
 #ifndef PROCESSING_SCAN_CROP_DETECTOR_HPP
 #define PROCESSING_SCAN_CROP_DETECTOR_HPP
 
+#include <functional>
 #include <optional>
 
 #include <QPointF>
@@ -56,7 +57,8 @@ public:
         //Content detection parameters
         int min_content_pixels;
         double min_content_ratio;
-        int min_run_length;
+        int line_band_width_px;
+        bool assume_topleft_placement;
 
         //Image processing
         int max_work_dimension;
@@ -87,12 +89,44 @@ public:
 
     struct DetectOptions
     {
+        struct PresentationStep
+        {
+            enum class Edge
+            {
+                Top,
+                Bottom,
+                Left,
+                Right
+            };
+
+            Edge edge;
+            QRect band_rect;
+            int delta;
+            int detected_points;
+            int sampled_points;
+            bool accepted;
+            bool stopped;
+
+            PresentationStep()
+                : edge(Edge::Top),
+                  band_rect(),
+                  delta(0),
+                  detected_points(0),
+                  sampled_points(0),
+                  accepted(false),
+                  stopped(false)
+            {
+            }
+        };
+
         std::optional<QPointF> hint;
         std::optional<Config> config_override;
+        std::function<void(const PresentationStep &)> presentation_callback;
 
         DetectOptions()
             : hint(std::nullopt),
-              config_override(std::nullopt)
+              config_override(std::nullopt),
+              presentation_callback()
         {
         }
     };
@@ -156,6 +190,11 @@ public:
     //hint is normalized (0.0-1.0) when provided
     DetectionResult
     detectBorders(const QImage &input, const QPointF *hint = nullptr) const;
+
+    DetectionResult
+    detectBorders(const QImage &input,
+                  const QPointF *hint,
+                  const std::function<void(const DetectOptions::PresentationStep &)> &presentation_callback) const;
 
     //Optional-hint overload for call sites that already carry std::optional
     DetectionResult

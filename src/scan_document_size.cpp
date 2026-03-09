@@ -30,6 +30,28 @@ struct PaperSize
     const char *name;
     qreal w_mm;
     qreal h_mm;
+    bool iso_216;
+};
+
+static const PaperSize kPaperSizes[] =
+{
+    {"A4", 210.0, 297.0, true},
+    {"A5", 148.0, 210.0, true},
+    {"A6", 105.0, 148.0, true},
+    {"A3", 297.0, 420.0, true},
+    {"A2", 420.0, 594.0, true},
+    {"A1", 594.0, 841.0, true},
+    {"A0", 841.0, 1189.0, true},
+    {"B5", 176.0, 250.0, false},
+    {"C6", 114.0, 162.0, false},
+    {"C5", 162.0, 229.0, false},
+    {"DL", 110.0, 220.0, false},
+    {"C4", 229.0, 324.0, false},
+    {"Letter", 216.0, 279.0, false},
+    {"Legal", 216.0, 356.0, false},
+    {"Executive", 184.0, 267.0, false},
+    {"Tabloid", 279.0, 432.0, false},
+    {"Ledger", 432.0, 279.0, false},
 };
 
 static bool
@@ -48,28 +70,45 @@ matchesPaperSize(const QSizeF &mm, qreal w, qreal h, qreal tol)
 
 } //namespace
 
+const QList<DocumentSizePreset> &
+documentSizePresets()
+{
+    static const QList<DocumentSizePreset> presets = []()
+    {
+        QList<DocumentSizePreset> result;
+
+        for (const auto &size : kPaperSizes)
+        {
+            result.append(DocumentSizePreset(QString::fromLatin1(size.name), QSizeF(size.w_mm, size.h_mm), size.iso_216));
+        }
+
+        return result;
+    }();
+
+    return presets;
+}
+
 QString
 documentSizePaperNameForMm(const QSizeF &mm_size, qreal tolerance_mm)
 {
-    static const PaperSize sizes[] =
+    for (const auto &size : kPaperSizes)
     {
-        {"A0", 841.0, 1189.0},
-        {"A1", 594.0, 841.0},
-        {"A2", 420.0, 594.0},
-        {"A3", 297.0, 420.0},
-        {"A4", 210.0, 297.0},
-        {"A5", 148.0, 210.0},
-        {"A6", 105.0, 148.0},
-        {"Letter", 216.0, 279.0},
-        {"Legal", 216.0, 356.0},
-    };
-
-    for (const auto &s : sizes)
-    {
-        if (matchesPaperSize(mm_size, s.w_mm, s.h_mm, tolerance_mm))
-            return QString::fromLatin1(s.name);
+        if (matchesPaperSize(mm_size, size.w_mm, size.h_mm, tolerance_mm))
+            return QString::fromLatin1(size.name);
     }
     return QString();
+}
+
+QString
+documentSizeDisplayText(const QString &paper_name, const QSizeF &mm_size)
+{
+    if (paper_name.isEmpty() || mm_size.isEmpty())
+        return QString();
+
+    return QStringLiteral("%1 (%2×%3 mm)")
+        .arg(paper_name)
+        .arg(mm_size.width(), 0, 'f', 0)
+        .arg(mm_size.height(), 0, 'f', 0);
 }
 
 QString

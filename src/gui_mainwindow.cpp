@@ -30,6 +30,7 @@
 #include <QWidget>
 #include <QTimer>
 #include <QVector>
+#include <QDebug>
 
 #include "gui/mainwindow.hpp"
 #include "core/profilesettings.hpp"
@@ -119,7 +120,11 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_crop_mode(ScanControlPanel::CropOff),
             m_current_page_index(-1),
             m_auto_crop_tuning_level(0),
+            m_auto_crop_analysis_timer(0),
+            m_auto_crop_analysis_steps(),
+            m_auto_crop_analysis_step_index(0),
             m_last_preview_crop_rect_norm(QRectF(0.0, 0.0, 1.0, 1.0)),
+            m_preview_crop_pending_for_scan(false),
             m_scan_session_base_index(0),
             m_scan_session_precreated_blank_index(-1),
             m_scan_session_has_received_page(false),
@@ -140,6 +145,9 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
     m_scan_crop_detector = new ScanCropDetector;
     m_camera_crop_detector = new CameraCropDetector;
     m_auto_crop_base_config = m_scan_crop_detector->config();
+    m_auto_crop_analysis_timer = new QTimer(this);
+    m_auto_crop_analysis_timer->setInterval(45);
+    connect(m_auto_crop_analysis_timer, SIGNAL(timeout()), this, SLOT(onAutoCropAnalysisStep()));
 
     //Setup UI
     setupUi();
@@ -241,6 +249,8 @@ MainWindow::setupUi()
         this, SLOT(onCropModeChanged(int)));
     connect(m_control_panel, SIGNAL(nextCropRequested()),
         this, SLOT(onNextCropRequested()));
+    connect(m_control_panel, SIGNAL(analyzeAutoCropRequested()),
+        this, SLOT(onAutoCropAnalysisRequested()));
     connect(m_control_panel, SIGNAL(adfModeChanged(bool)),
         this, SLOT(onAdfModeChanged(bool)));
 
@@ -536,6 +546,7 @@ MainWindow::onPreviewFrameReady(const QImage &image)
         crop_norm = detectAutoCropRectNorm(image);
 
     m_last_preview_crop_rect_norm = crop_norm;
+    m_preview_crop_pending_for_scan = true;
     showPreviewWithCrop(image, crop_norm);
 
     //For scanner single-image preview (not webcam live stream), reset button after receiving frame
@@ -621,7 +632,8 @@ MainWindow::applyReportedDocSize(ScannedPage &page, const qscan::ScanPageInfo &p
 }
 
 bool
-MainWindow::applyAutoCrop(ScannedPage &page, const std::optional<QRectF> &preferred_crop_norm)
+MainWindow::applyAutoCrop(ScannedPage &page,
+                          const std::optional<QRectF> &preferred_crop_norm)
 {
     if (m_crop_mode != ScanControlPanel::CropAuto)
         return false;
@@ -652,11 +664,12 @@ MainWindow::applyAutoCrop(ScannedPage &page, const std::optional<QRectF> &prefer
     }
 
     //Detect crop rect on the displayed image
-    //Preferred crop is used as hint; if detection fails, it is used as fallback
+    //Preferred crop may be locked directly, otherwise it acts as hint/fallback
     const QImage display = page.currentImage();
     std::optional<QPointF> hint = std::nullopt;
     const QRectF unit(0.0, 0.0, 1.0, 1.0);
     QRectF preferred = unit;
+    const bool lock_preferred_crop = page.lockPendingCrop();
 
     if (preferred_crop_norm.has_value())
     {
@@ -664,12 +677,67 @@ MainWindow::applyAutoCrop(ScannedPage &page, const std::optional<QRectF> &prefer
         if (preferred.isValid() && preferred != unit)
             hint = preferred.center();
     }
+    else if (page.hasPendingCrop())
+    {
+        preferred = page.pendingCrop().intersected(unit);
+        if (preferred.isValid() && preferred != unit)
+            hint = preferred.center();
+    }
+
+    qInfo().noquote()
+        << QStringLiteral("[AutoCrop] mode=auto backend=%1 image=%2x%3 hasPreferredArg=%4 hasPending=%5 lockPending=%6 hint=%7")
+            .arg(page.backendKind())
+            .arg(display.width())
+            .arg(display.height())
+            .arg(preferred_crop_norm.has_value() ? QStringLiteral("yes") : QStringLiteral("no"))
+            .arg(page.hasPendingCrop() ? QStringLiteral("yes") : QStringLiteral("no"))
+            .arg(lock_preferred_crop ? QStringLiteral("yes") : QStringLiteral("no"))
+            .arg(hint.has_value()
+                ? QStringLiteral("(%1,%2)").arg(hint->x(), 0, 'f', 3).arg(hint->y(), 0, 'f', 3)
+                : QStringLiteral("none"));
+
+    //Wenn der Nutzer zuerst Preview macht, erwartet er denselben Ausschnitt auch fuer den Scan
+    //Darum wird die bereits verifizierte Preview-Erkennung hier unveraendert uebernommen
+    if (lock_preferred_crop && preferred.isValid() && preferred != unit)
+    {
+        //Debug-only: still run detection once to compare scan-time result vs locked preview crop
+        const QRectF shadow_detected = detectAutoCropRectNorm(display, hint);
+        qInfo().noquote()
+            << QStringLiteral("[AutoCrop] lock path shadow detector rect=(%1,%2,%3,%4) (ignored, preview crop kept)")
+                .arg(shadow_detected.x(), 0, 'f', 4)
+                .arg(shadow_detected.y(), 0, 'f', 4)
+                .arg(shadow_detected.width(), 0, 'f', 4)
+                .arg(shadow_detected.height(), 0, 'f', 4);
+
+        qInfo().noquote()
+            << QStringLiteral("[AutoCrop] using locked pending crop rect=(%1,%2,%3,%4)")
+                .arg(preferred.x(), 0, 'f', 4)
+                .arg(preferred.y(), 0, 'f', 4)
+                .arg(preferred.width(), 0, 'f', 4)
+                .arg(preferred.height(), 0, 'f', 4);
+
+        page.setCropRect(preferred);
+        page.clearPendingCrop();
+
+        if (m_control_panel)
+            m_control_panel->setAutoCropWarning(QString(), false);
+
+        statusBar()->showMessage(tr("Auto-crop: using preview crop"), 2500);
+        return true;
+    }
 
     const QRectF crop_norm = detectAutoCropRectNorm(display, hint);
+    qInfo().noquote()
+        << QStringLiteral("[AutoCrop] detector returned rect=(%1,%2,%3,%4)")
+            .arg(crop_norm.x(), 0, 'f', 4)
+            .arg(crop_norm.y(), 0, 'f', 4)
+            .arg(crop_norm.width(), 0, 'f', 4)
+            .arg(crop_norm.height(), 0, 'f', 4);
 
     if (crop_norm != QRectF(0.0, 0.0, 1.0, 1.0))
     {
         page.setCropRect(crop_norm);
+        page.clearPendingCrop();
 
         if (m_control_panel)
             m_control_panel->setAutoCropWarning(QString(), false);
@@ -681,6 +749,7 @@ MainWindow::applyAutoCrop(ScannedPage &page, const std::optional<QRectF> &prefer
     if (preferred.isValid() && preferred != unit)
     {
         page.setCropRect(preferred);
+        page.clearPendingCrop();
 
         if (m_control_panel)
             m_control_panel->setAutoCropWarning(QString(), false);
@@ -691,6 +760,8 @@ MainWindow::applyAutoCrop(ScannedPage &page, const std::optional<QRectF> &prefer
 
     if (m_control_panel)
         m_control_panel->setAutoCropWarning(tr("No border detected"), true);
+
+    page.clearPendingCrop();
 
     static const int auto_crop_no_border_message_ms = 3500;
     statusBar()->showMessage(tr("Auto-crop: no border detected"), auto_crop_no_border_message_ms);
@@ -713,6 +784,37 @@ MainWindow::cropOverlayRectForPage(const ScannedPage &page) const
     }
 
     return page.cropRect().isValid() ? page.cropRect() : unit;
+}
+
+void
+MainWindow::commitVisibleCrop()
+{
+    //Commit visible scanner crop
+    if (!m_preview || !m_document)
+        return;
+
+    if (m_current_page_index < 0 || m_current_page_index >= m_document->pageCount())
+        return;
+
+    ScannedPage &page = m_document->page(m_current_page_index);
+
+    //Keep camera crop flow separate
+    if (page.isCameraInput())
+        return;
+
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    QRectF crop = m_preview->cropRectNormalized();
+    if (!crop.isValid() || crop.isNull())
+        crop = unit;
+    else
+        crop = crop.intersected(unit);
+
+    if (!crop.isValid() || crop.isNull())
+        crop = unit;
+
+    page.setCropRect(crop);
+    if (m_crop_mode == ScanControlPanel::CropOff)
+        page.setAutoCropApplied(false);
 }
 
 void
@@ -804,12 +906,16 @@ MainWindow::onScanClicked()
 void
 MainWindow::onSaveClicked()
 {
+    //Validate document state
     if (m_document->pageCount() == 0)
     {
         QMessageBox::warning(this, tr("No Pages"),
             tr("No pages to save. Scan something first."));
         return;
     }
+
+    //Commit visible crop before export
+    commitVisibleCrop();
 
     //Pick output filename
     QString filename = QFileDialog::getSaveFileName(
@@ -957,13 +1063,28 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
         page.setUsedDuplex(m_scan_session_params.use_duplex);
     }
 
-    std::optional<QRectF> preferred_crop = std::nullopt;
     const QRectF unit(0.0, 0.0, 1.0, 1.0);
-    if (m_last_preview_crop_rect_norm.isValid() && m_last_preview_crop_rect_norm != unit)
-        preferred_crop = m_last_preview_crop_rect_norm;
+    if (m_preview_crop_pending_for_scan && m_last_preview_crop_rect_norm.isValid() && m_last_preview_crop_rect_norm != unit)
+    {
+        page.setPendingCrop(m_last_preview_crop_rect_norm, true);
+        qInfo().noquote()
+            << QStringLiteral("[AutoCrop] queued preview crop for scanned page index=%1 rect=(%2,%3,%4,%5)")
+                .arg(target_index)
+                .arg(m_last_preview_crop_rect_norm.x(), 0, 'f', 4)
+                .arg(m_last_preview_crop_rect_norm.y(), 0, 'f', 4)
+                .arg(m_last_preview_crop_rect_norm.width(), 0, 'f', 4)
+                .arg(m_last_preview_crop_rect_norm.height(), 0, 'f', 4);
+    }
+    else
+    {
+        qInfo().noquote()
+            << QStringLiteral("[AutoCrop] no queued preview crop for scanned page index=%1")
+                .arg(target_index);
+    }
 
-    const bool autocrop_was_applied = applyAutoCrop(page, preferred_crop);
+    const bool autocrop_was_applied = applyAutoCrop(page);
     page.setAutoCropApplied(autocrop_was_applied);
+    m_preview_crop_pending_for_scan = false;
 
     //Thumbnails and selection state
     m_page_list->refresh();
@@ -1222,6 +1343,187 @@ MainWindow::onNextCropRequested()
 }
 
 void
+MainWindow::onAutoCropAnalysisRequested()
+{
+    if (!m_scan_crop_detector || !m_preview || m_crop_mode != ScanControlPanel::CropAuto)
+        return;
+
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    const bool have_page = m_document
+        && m_current_page_index >= 0
+        && m_current_page_index < m_document->pageCount();
+
+    QImage display;
+    QRectF preferred_crop = unit;
+
+    if (have_page)
+    {
+        const ScannedPage &page = m_document->page(m_current_page_index);
+        if (page.isCameraInput())
+        {
+            statusBar()->showMessage(tr("Auto-crop analysis not available for camera input"), 2500);
+            return;
+        }
+
+        display = page.currentImage();
+        if (page.cropRect().isValid() && page.cropRect() != unit)
+            preferred_crop = page.cropRect();
+    }
+    else
+    {
+        display = m_last_preview_image;
+        if (m_last_preview_crop_rect_norm.isValid() && m_last_preview_crop_rect_norm != unit)
+            preferred_crop = m_last_preview_crop_rect_norm;
+    }
+
+    if (display.isNull())
+    {
+        statusBar()->showMessage(tr("No image available for auto-crop analysis"), 2500);
+        return;
+    }
+
+    std::optional<QPointF> hint = std::nullopt;
+    if (preferred_crop.isValid() && preferred_crop != unit)
+        hint = preferred_crop.center();
+
+    const ScanCropDetector::DetectionResult summary = detectAutoCropResult(display, hint);
+    int analysis_delta = summary.best_delta;
+    if (analysis_delta <= 0)
+        analysis_delta = m_scan_crop_detector->config().confident_threshold;
+
+    QVector<ScanCropDetector::DetectOptions::PresentationStep> steps;
+    const ScanCropDetector::DetectionResult analysis = detectAutoCropResult(display, hint, &steps, analysis_delta);
+    const QRectF crop_norm = normalizedCropFromResult(analysis, display);
+
+    if (have_page)
+    {
+        ScannedPage &page = m_document->page(m_current_page_index);
+        if (crop_norm != unit)
+        {
+            page.setCropRect(crop_norm);
+            page.setAutoCropApplied(true);
+            if (m_page_list)
+                m_page_list->refresh();
+        }
+        showPreviewWithCrop(display, crop_norm != unit ? crop_norm : cropOverlayRectForPage(page));
+    }
+    else
+    {
+        if (crop_norm != unit)
+            m_last_preview_crop_rect_norm = crop_norm;
+        showPreviewWithCrop(display, crop_norm != unit ? crop_norm : m_last_preview_crop_rect_norm);
+    }
+
+    startAutoCropAnalysisPlayback(steps);
+    statusBar()->showMessage(tr("Auto-crop analysis at threshold %1").arg(analysis_delta), 2500);
+}
+
+void
+MainWindow::startAutoCropAnalysisPlayback(const QVector<ScanCropDetector::DetectOptions::PresentationStep> &steps)
+{
+    stopAutoCropAnalysisPlayback();
+
+    const int max_steps = 90;
+    const int accepted_hold_frames = 2;
+    QVector<ScanCropDetector::DetectOptions::PresentationStep> filtered_steps;
+    if (steps.size() > max_steps)
+    {
+        const int stride = qMax(1, steps.size() / max_steps);
+        for (int i = 0; i < steps.size(); ++i)
+        {
+            if ((i % stride) == 0 || steps[i].stopped)
+                filtered_steps.push_back(steps[i]);
+        }
+    }
+    else
+    {
+        filtered_steps = steps;
+    }
+
+    m_auto_crop_analysis_steps.reserve(filtered_steps.size() * accepted_hold_frames);
+    for (const auto &step : filtered_steps)
+    {
+        m_auto_crop_analysis_steps.push_back(step);
+        if (step.stopped)
+        {
+            for (int i = 1; i < accepted_hold_frames; ++i)
+                m_auto_crop_analysis_steps.push_back(step);
+        }
+    }
+
+    if (m_auto_crop_analysis_timer)
+    {
+        const int target_total_ms = 2600;
+        const int frame_count = qMax(1, m_auto_crop_analysis_steps.size());
+        const int interval_ms = qBound(28, target_total_ms / frame_count, 70);
+        m_auto_crop_analysis_timer->setInterval(interval_ms);
+    }
+
+    m_auto_crop_analysis_step_index = 0;
+    if (m_auto_crop_analysis_timer && !m_auto_crop_analysis_steps.isEmpty())
+        m_auto_crop_analysis_timer->start();
+}
+
+void
+MainWindow::stopAutoCropAnalysisPlayback()
+{
+    if (m_auto_crop_analysis_timer)
+        m_auto_crop_analysis_timer->stop();
+
+    m_auto_crop_analysis_steps.clear();
+    m_auto_crop_analysis_step_index = 0;
+
+    if (m_preview)
+        m_preview->clearAnalysisBand();
+}
+
+void
+MainWindow::onAutoCropAnalysisStep()
+{
+    if (!m_preview || m_auto_crop_analysis_step_index >= m_auto_crop_analysis_steps.size())
+    {
+        if (m_preview)
+            m_preview->clearAnalysisBand();
+        if (m_auto_crop_analysis_timer)
+            m_auto_crop_analysis_timer->stop();
+        m_auto_crop_analysis_steps.clear();
+        m_auto_crop_analysis_step_index = 0;
+        stopAutoCropAnalysisPlayback();
+        return;
+    }
+
+    const ScanCropDetector::DetectOptions::PresentationStep step = m_auto_crop_analysis_steps[m_auto_crop_analysis_step_index++];
+    const bool have_page = m_document
+        && m_current_page_index >= 0
+        && m_current_page_index < m_document->pageCount();
+    const QImage display = have_page ? m_document->page(m_current_page_index).currentImage() : m_last_preview_image;
+    if (display.isNull() || display.width() <= 0 || display.height() <= 0)
+    {
+        stopAutoCropAnalysisPlayback();
+        return;
+    }
+
+    QRectF band_norm;
+    band_norm.setX((qreal)step.band_rect.x() / (qreal)display.width());
+    band_norm.setY((qreal)step.band_rect.y() / (qreal)display.height());
+    band_norm.setWidth((qreal)step.band_rect.width() / (qreal)display.width());
+    band_norm.setHeight((qreal)step.band_rect.height() / (qreal)display.height());
+    band_norm = band_norm.intersected(QRectF(0.0, 0.0, 1.0, 1.0));
+
+    m_preview->setAnalysisBandNormalized(band_norm,
+        step.stopped ? ScanPreviewWidget::AnalysisBandAccepted : ScanPreviewWidget::AnalysisBandScanning);
+
+    if (step.stopped)
+    {
+        statusBar()->showMessage(
+            tr("Auto-crop accepted this scan band: %1 of %2 sample points active")
+                .arg(step.detected_points)
+                .arg(step.sampled_points),
+            1200);
+    }
+}
+
+void
 MainWindow::onCropModeChanged(int mode)
 {
     //Normalize crop mode from UI
@@ -1408,11 +1710,84 @@ MainWindow::detectAutoCropRectNorm(const QImage &image, const std::optional<QPoi
     if (image.isNull() || image.width() <= 0 || image.height() <= 0)
         return QRectF(0.0, 0.0, 1.0, 1.0);
 
-    const ScanCropDetector::DetectionResult r = m_scan_crop_detector->detectBorders(image, hint);
-    if (!r.confident)
-        return QRectF(0.0, 0.0, 1.0, 1.0);
+    const ScanCropDetector::DetectionResult r = detectAutoCropResult(image, hint);
+    bool used_low_confidence = false;
+    qInfo().noquote()
+        << QStringLiteral("[AutoCrop] detectBorders status=%1 confident=%2 bestDelta=%3 best=(%4,%5,%6,%7) hint=%8")
+            .arg((int)r.status)
+            .arg(r.confident ? QStringLiteral("yes") : QStringLiteral("no"))
+            .arg(r.best_delta)
+            .arg(r.best.x())
+            .arg(r.best.y())
+            .arg(r.best.width())
+            .arg(r.best.height())
+            .arg(hint.has_value()
+                ? QStringLiteral("(%1,%2)").arg(hint->x(), 0, 'f', 3).arg(hint->y(), 0, 'f', 3)
+                : QStringLiteral("none"));
 
-    return ScanCropDetector::toNormalized(r.best, image);
+    const QRectF crop = normalizedCropFromResult(r, image, &used_low_confidence);
+    if (used_low_confidence)
+    {
+        qInfo().noquote()
+            << QStringLiteral("[AutoCrop] using low-confidence candidate at sensitivity level %1")
+                .arg(m_auto_crop_tuning_level + 1);
+    }
+
+    return crop;
+}
+
+ScanCropDetector::DetectionResult
+MainWindow::detectAutoCropResult(const QImage &image,
+                                 const std::optional<QPointF> &hint,
+                                 QVector<ScanCropDetector::DetectOptions::PresentationStep> *presentation_steps,
+                                 int forced_delta) const
+{
+    ScanCropDetector::DetectOptions options;
+    options.hint = hint;
+
+    if (forced_delta > 0)
+    {
+        ScanCropDetector::Config cfg = m_scan_crop_detector->config();
+        cfg.delta_levels = {forced_delta};
+        cfg.confident_threshold = forced_delta;
+        options.config_override = cfg;
+    }
+
+    if (presentation_steps)
+    {
+        presentation_steps->clear();
+        options.presentation_callback = [presentation_steps](const ScanCropDetector::DetectOptions::PresentationStep &step)
+        {
+            presentation_steps->push_back(step);
+        };
+    }
+
+    return m_scan_crop_detector->detect(image, options);
+}
+
+QRectF
+MainWindow::normalizedCropFromResult(const ScanCropDetector::DetectionResult &result,
+                                     const QImage &image,
+                                     bool *used_low_confidence) const
+{
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    if (used_low_confidence)
+        *used_low_confidence = false;
+
+    if (result.status != ScanCropDetector::DetectionStatus::CandidateDetected)
+        return unit;
+
+    if (result.confident)
+        return ScanCropDetector::toNormalized(result.best, image);
+
+    if (m_auto_crop_tuning_level >= 1)
+    {
+        if (used_low_confidence)
+            *used_low_confidence = true;
+        return ScanCropDetector::toNormalized(result.best, image);
+    }
+
+    return unit;
 }
 
 void
@@ -1421,6 +1796,9 @@ MainWindow::showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_nor
     //Validate widget and image
     if (!m_preview)
         return;
+
+    if (m_auto_crop_analysis_timer && m_auto_crop_analysis_timer->isActive())
+        stopAutoCropAnalysisPlayback();
 
     if (image.isNull())
     {
@@ -1436,6 +1814,9 @@ MainWindow::showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_nor
     //Enable crop overlay for manual edits
     m_preview->setCropOverlayEnabled(overlay_enabled);
     m_preview->setCropRectNormalized(overlay_enabled ? crop_rect_norm : QRectF(0.0, 0.0, 1.0, 1.0));
+
+    if (!m_auto_crop_analysis_timer || !m_auto_crop_analysis_timer->isActive())
+        m_preview->clearAnalysisBand();
 }
 
 void

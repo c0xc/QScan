@@ -35,6 +35,7 @@ ScanPreviewWidget::ScanPreviewWidget(QWidget *parent)
                    m_image_item(0),
                    m_placeholder_rect(0),
                    m_crop_rect_item(0),
+                   m_analysis_band_item(0),
                    m_crop_mask_item(0),
                    m_crop_mask_pattern_item(0),
                    m_zoom_mode(FIT_TO_WINDOW),
@@ -43,6 +44,8 @@ ScanPreviewWidget::ScanPreviewWidget(QWidget *parent)
                    m_crop_hovered(false),
                    m_crop_dragging(false),
                    m_crop_rect_norm(0.0, 0.0, 1.0, 1.0),
+                   m_analysis_band_norm(),
+                   m_analysis_band_state(ScanPreviewWidget::AnalysisBandHidden),
                    m_drag_start_rect_scene(),
                    m_drag_start_scene(),
                    m_prev_cursor(Qt::ArrowCursor),
@@ -108,6 +111,9 @@ ScanPreviewWidget::showImage(const QImage &image)
         ensureCropOverlayItem();
         updateCropOverlayGeometry();
         updateCropOverlayPen();
+        ensureAnalysisBandItem();
+        updateAnalysisBandGeometry();
+        updateAnalysisBandStyle();
 
         applyZoom();
     }
@@ -120,11 +126,14 @@ ScanPreviewWidget::clear()
     m_image_item = 0;
     m_placeholder_rect = 0;
     m_crop_rect_item = 0;
+    m_analysis_band_item = 0;
     m_crop_mask_item = 0;
     m_crop_mask_pattern_item = 0;
     m_crop_hovered = false;
     m_crop_dragging = false;
     m_drag_mode = ScanPreviewWidget::DragNone;
+    m_analysis_band_norm = QRectF();
+    m_analysis_band_state = ScanPreviewWidget::AnalysisBandHidden;
 }
 
 void
@@ -178,6 +187,35 @@ QRectF
 ScanPreviewWidget::cropRectNormalized() const
 {
     return m_crop_rect_norm;
+}
+
+void
+ScanPreviewWidget::setAnalysisBandNormalized(const QRectF &rect, AnalysisBandState state)
+{
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    const QRectF band = rect.intersected(unit);
+    if (!band.isValid() || band.isNull() || state == AnalysisBandHidden)
+    {
+        clearAnalysisBand();
+        return;
+    }
+
+    m_analysis_band_norm = band;
+    m_analysis_band_state = state;
+    ensureAnalysisBandItem();
+    updateAnalysisBandGeometry();
+    updateAnalysisBandStyle();
+    viewport()->update();
+}
+
+void
+ScanPreviewWidget::clearAnalysisBand()
+{
+    m_analysis_band_norm = QRectF();
+    m_analysis_band_state = AnalysisBandHidden;
+    if (m_analysis_band_item)
+        m_analysis_band_item->setVisible(false);
+    viewport()->update();
 }
 
 void
@@ -544,6 +582,21 @@ ScanPreviewWidget::ensureCropOverlayItem()
 }
 
 void
+ScanPreviewWidget::ensureAnalysisBandItem()
+{
+    if (!m_scene || !m_image_item)
+        return;
+
+    if (!m_analysis_band_item)
+    {
+        m_analysis_band_item = m_scene->addRect(QRectF());
+        m_analysis_band_item->setZValue(11.0);
+        m_analysis_band_item->setVisible(false);
+        m_analysis_band_item->setAcceptedMouseButtons(Qt::NoButton);
+    }
+}
+
+void
 ScanPreviewWidget::ensureCropMaskItem()
 {
     if (!m_scene || !m_image_item)
@@ -625,6 +678,43 @@ ScanPreviewWidget::updateCropOverlayGeometry()
 }
 
 void
+ScanPreviewWidget::updateAnalysisBandGeometry()
+{
+    if (!m_analysis_band_item)
+        return;
+
+    if (!m_image_item || m_analysis_band_state == AnalysisBandHidden)
+    {
+        m_analysis_band_item->setVisible(false);
+        return;
+    }
+
+    const QRectF img_scene = imageSceneRect();
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    const QRectF band_norm = m_analysis_band_norm.intersected(unit);
+    if (img_scene.isEmpty() || !band_norm.isValid() || band_norm.isNull())
+    {
+        m_analysis_band_item->setVisible(false);
+        return;
+    }
+
+    QRectF band_scene;
+    band_scene.setX(img_scene.x() + band_norm.x() * img_scene.width());
+    band_scene.setY(img_scene.y() + band_norm.y() * img_scene.height());
+    band_scene.setWidth(band_norm.width() * img_scene.width());
+    band_scene.setHeight(band_norm.height() * img_scene.height());
+    band_scene = band_scene.intersected(img_scene);
+    if (!band_scene.isValid() || band_scene.isNull())
+    {
+        m_analysis_band_item->setVisible(false);
+        return;
+    }
+
+    m_analysis_band_item->setRect(band_scene);
+    m_analysis_band_item->setVisible(true);
+}
+
+void
 ScanPreviewWidget::updateCropMaskGeometry()
 {
     if (!m_crop_mask_item)
@@ -684,6 +774,34 @@ ScanPreviewWidget::updateCropOverlayPen()
     QPen pen(color, 2.0);
     pen.setStyle(m_crop_hovered ? Qt::SolidLine : Qt::DashLine);
     m_crop_rect_item->setPen(pen);
+}
+
+void
+ScanPreviewWidget::updateAnalysisBandStyle()
+{
+    if (!m_analysis_band_item)
+        return;
+
+    QColor color;
+    switch (m_analysis_band_state)
+    {
+        case AnalysisBandAccepted:
+            color = QColor(76, 175, 80, 150);
+            break;
+
+        case AnalysisBandScanning:
+            color = QColor(255, 140, 24, 110);
+            break;
+
+        case AnalysisBandHidden:
+        default:
+            m_analysis_band_item->setVisible(false);
+            return;
+    }
+
+    QPen pen(color.darker(150), 3.0);
+    m_analysis_band_item->setPen(pen);
+    m_analysis_band_item->setBrush(color);
 }
 
 bool

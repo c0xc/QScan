@@ -307,7 +307,10 @@ PageListWidget::setupUi()
     //List widget
     m_list = new QListWidget;
     m_list->setViewMode(QListWidget::IconMode);
+    m_list->setFlow(QListView::TopToBottom);
+    m_list->setWrapping(false);
     m_list->setIconSize(QSize(120, 170));
+    m_list->setGridSize(QSize(132, 196));
     m_list->setResizeMode(QListWidget::Adjust);
     m_list->setMovement(QListWidget::Snap);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);

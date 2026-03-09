@@ -19,22 +19,43 @@
 ****************************************************************************/
 
 #include <QFormLayout>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QFontMetrics>
+#include <QMouseEvent>
 #include <QSignalBlocker>
 #include <QLabel>
 
+#include "core/profilesettings.hpp"
 #include "gui/scancontrolpanel.hpp"
+#include "scan/document_size.hpp"
 
 ScanControlPanel::ScanControlPanel(QWidget *parent)
                 : QWidget(parent),
                   m_advanced_visible(false),
-                                    m_crop_auto_reclick_pending(false),
-                                    m_auto_crop_level(0),
-                                    m_auto_crop_level_count(3),
-                                    m_auto_crop_warning_tooltip()
+                  m_crop_auto_reclick_pending(false),
+                  m_auto_crop_level(0),
+                  m_auto_crop_level_count(3),
+                  m_auto_crop_warning_tooltip()
 {
     setupUi();
+}
+
+bool
+ScanControlPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_crop_auto_button && event && event->type() == QEvent::MouseButtonDblClick)
+    {
+        QMouseEvent *mouse_event = static_cast<QMouseEvent *>(event);
+        if (mouse_event->button() == Qt::LeftButton && cropMode() == CropAuto)
+        {
+            m_crop_auto_reclick_pending = false;
+            emit analyzeAutoCropRequested();
+            return true;
+        }
+    }
+
+    return QWidget::eventFilter(watched, event);
 }
 
 void
@@ -187,7 +208,7 @@ ScanControlPanel::setAutoCropWarning(const QString &tooltip, bool enabled)
     if (enabled && !tooltip.isEmpty())
         effective_tooltip = QStringLiteral("%1\n%2").arg(tooltip, level_suffix);
     else
-        effective_tooltip = tr("Auto crop (click again to increase sensitivity)\n%1").arg(level_suffix);
+        effective_tooltip = tr("Auto crop (click again to increase sensitivity, double-click for analysis)\n%1").arg(level_suffix);
 
     m_crop_auto_button->setToolTip(effective_tooltip);
     m_crop_auto_button->style()->unpolish(m_crop_auto_button);
@@ -334,7 +355,8 @@ ScanControlPanel::setupUi()
     m_crop_mode_group->addButton(m_crop_manual_button, (int)CropManual);
     crop_layout->addWidget(m_crop_manual_button);
 
-    m_crop_auto_button->setToolTip(tr("Auto crop (click again to increase sensitivity)"));
+    m_crop_auto_button->setToolTip(tr("Auto crop (click again to increase sensitivity, double-click for analysis)"));
+    m_crop_auto_button->installEventFilter(this);
     connect(m_crop_auto_button, &QToolButton::pressed, this, [this]()
     {
         m_crop_auto_reclick_pending = (cropMode() == CropAuto);
@@ -476,17 +498,17 @@ ScanControlPanel::populatePageSizes()
         m_page_size_combo->addItem(tr("Auto-detect"), QSizeF(0, 0));
     }
 
-    //Standard page sizes (ISO 216)
-    m_page_size_combo->addItem("A4 (210×297 mm)", QSizeF(210.0, 297.0));
-    m_page_size_combo->addItem("A5 (148×210 mm)", QSizeF(148.0, 210.0));
-    m_page_size_combo->addItem("A6 (105×148 mm)", QSizeF(105.0, 148.0));
-    m_page_size_combo->addItem("A3 (297×420 mm)", QSizeF(297.0, 420.0));
-    m_page_size_combo->addItem("A2 (420×594 mm)", QSizeF(420.0, 594.0));
-    m_page_size_combo->addItem("A1 (594×841 mm)", QSizeF(594.0, 841.0));
-    m_page_size_combo->addItem("A0 (841×1189 mm)", QSizeF(841.0, 1189.0));
+    //Populate manual sizes from the shared scan-domain catalog
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    const bool show_non_iso = settings && settings->variant("ui.page_sizes.show_non_iso", false).toBool();
+    const QList<DocumentSizePreset> &presets = documentSizePresets();
+    for (const auto &preset : presets)
+    {
+        if (!preset.iso_216 && !show_non_iso)
+            continue;
 
-    //Common non-ISO sizes
-    m_page_size_combo->addItem("Legal (216×356 mm)", QSizeF(216.0, 356.0));
+        m_page_size_combo->addItem(documentSizeDisplayText(preset.paper_name, preset.mm_size), preset.mm_size);
+    }
 
     //Select A4 by default (or Auto if available)
     m_page_size_combo->setCurrentIndex(0);

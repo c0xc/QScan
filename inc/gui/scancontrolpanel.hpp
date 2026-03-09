@@ -33,6 +33,8 @@
 
 #include "scan/scan_capabilities.hpp"
 
+class QEvent;
+
 /**
  * Control panel widget containing scan settings and image processing controls.
  * Displayed on the right side of the main window.
@@ -90,6 +92,9 @@ signals:
     nextCropRequested();
 
     void
+    analyzeAutoCropRequested();
+
+    void
     adfModeChanged(bool enabled);
 
 private slots:
@@ -102,6 +107,11 @@ private slots:
 
     void
     onAdfToggled(bool enabled);
+
+protected:
+
+    bool
+    eventFilter(QObject *watched, QEvent *event) override;
 
 private:
 
