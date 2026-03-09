@@ -21,6 +21,7 @@ CMAKE_FLAGS=(
 )
 
 REBUILD_CONTAINER=false
+ENABLE_TIFF=false
 
 for arg in "$@"; do
     case $arg in
@@ -28,8 +29,20 @@ for arg in "$@"; do
             REBUILD_CONTAINER=true
             shift
             ;;
+        --with-tiff)
+            ENABLE_TIFF=true
+            shift
+            ;;
     esac
 done
+
+if [ "$ENABLE_TIFF" = true ]; then
+    for i in "${!CMAKE_FLAGS[@]}"; do
+        if [[ "${CMAKE_FLAGS[$i]}" == -DQSCAN_ENABLE_TIFF=* ]]; then
+            CMAKE_FLAGS[$i]='-DQSCAN_ENABLE_TIFF=ON'
+        fi
+    done
+fi
 
 if ! command -v "$OCI_ENGINE" &> /dev/null; then
     echo "Error: $OCI_ENGINE is not installed"
@@ -59,8 +72,11 @@ echo "Building QScan in container: $BUILD_IMAGE"
 echo "  - QSCAN_ENABLE_GSTREAMER=OFF"
 echo "  - QSCAN_ENABLE_QPDF=OFF"
 echo "  - QSCAN_ENABLE_OPENCV=OFF"
-# "error while loading shared libraries: libtiff.so.5: cannot open shared object file: No such file or directory"
-echo "  - QSCAN_ENABLE_TIFF=OFF"
+if [ "$ENABLE_TIFF" = true ]; then
+    echo "  - QSCAN_ENABLE_TIFF=ON"
+else
+    echo "  - QSCAN_ENABLE_TIFF=OFF"
+fi
 
 PROJECT_DIR=$(pwd)
 BUILD_DIR="$PROJECT_DIR/build/minimal"

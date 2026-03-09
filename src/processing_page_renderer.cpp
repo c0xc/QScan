@@ -20,7 +20,6 @@
 
 #include <QtMath>
 
-#include <QDebug>
 #include <QImage>
 #include <QPolygonF>
 #include <QTransform>
@@ -229,71 +228,18 @@ PageRenderer::renderProcessedImage(const ScannedPage &page)
 {
     QImage img = renderEditImage(page);
     if (img.isNull())
-    {
-        qInfo().noquote()
-            << QStringLiteral("[ExportRender] backend=%1 cropMode=%2 cropRect=(%3,%4,%5,%6) edit=null -> processed=null")
-                .arg(page.backendKind())
-                .arg((int)page.cropMode())
-                .arg(page.cropRect().x(), 0, 'f', 4)
-                .arg(page.cropRect().y(), 0, 'f', 4)
-                .arg(page.cropRect().width(), 0, 'f', 4)
-                .arg(page.cropRect().height(), 0, 'f', 4);
         return img;
-    }
 
     if (page.cropMode() == ScannedPage::CropOff)
-    {
-        qInfo().noquote()
-            << QStringLiteral("[ExportRender] backend=%1 cropMode=%2 cropRect=(%3,%4,%5,%6) edit=%7x%8 -> processed=%7x%8 uncropped=crop-off")
-                .arg(page.backendKind())
-                .arg((int)page.cropMode())
-                .arg(page.cropRect().x(), 0, 'f', 4)
-                .arg(page.cropRect().y(), 0, 'f', 4)
-                .arg(page.cropRect().width(), 0, 'f', 4)
-                .arg(page.cropRect().height(), 0, 'f', 4)
-                .arg(img.width())
-                .arg(img.height());
         return img;
-    }
 
     if (page.isCameraInput() && page.autoCropApplied() && page.hasCameraDocument())
     {
         const QRectF cam_crop = suggestedCropRectNorm(page);
-        const QImage cropped = applyCropNorm(img, cam_crop);
-        qInfo().noquote()
-            << QStringLiteral("[ExportRender] backend=%1 cropMode=%2 cropRect=(%3,%4,%5,%6) camCrop=(%7,%8,%9,%10) edit=%11x%12 -> processed=%13x%14 camera=%15")
-                .arg(page.backendKind())
-                .arg((int)page.cropMode())
-                .arg(page.cropRect().x(), 0, 'f', 4)
-                .arg(page.cropRect().y(), 0, 'f', 4)
-                .arg(page.cropRect().width(), 0, 'f', 4)
-                .arg(page.cropRect().height(), 0, 'f', 4)
-                .arg(cam_crop.x(), 0, 'f', 4)
-                .arg(cam_crop.y(), 0, 'f', 4)
-                .arg(cam_crop.width(), 0, 'f', 4)
-                .arg(cam_crop.height(), 0, 'f', 4)
-                .arg(img.width())
-                .arg(img.height())
-                .arg(cropped.width())
-                .arg(cropped.height())
-                .arg(page.autoCropApplied() ? QStringLiteral("yes") : QStringLiteral("no"));
-        return cropped;
+        return applyCropNorm(img, cam_crop);
     }
 
-    const QImage cropped = applyCropNorm(img, page.cropRect());
-    qInfo().noquote()
-        << QStringLiteral("[ExportRender] backend=%1 cropMode=%2 cropRect=(%3,%4,%5,%6) edit=%7x%8 -> processed=%9x%10")
-            .arg(page.backendKind())
-            .arg((int)page.cropMode())
-            .arg(page.cropRect().x(), 0, 'f', 4)
-            .arg(page.cropRect().y(), 0, 'f', 4)
-            .arg(page.cropRect().width(), 0, 'f', 4)
-            .arg(page.cropRect().height(), 0, 'f', 4)
-            .arg(img.width())
-            .arg(img.height())
-            .arg(cropped.width())
-            .arg(cropped.height());
-    return cropped;
+    return applyCropNorm(img, page.cropRect());
 }
 
 QRectF

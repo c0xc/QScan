@@ -58,13 +58,24 @@ if [ ! -f "$BINARY" ]; then
     exit 1
 fi
 
-# Clean up old AppDir
-rm -rf "$APPDIR"
+# Clean up old AppDir (robust against permission issues from failed runs)
+if [ -d "$APPDIR" ]; then
+    rm -rf "$APPDIR" 2>/dev/null || {
+        # If rm fails (e.g. permission issues), force writable and retry
+        chmod -R u+w "$APPDIR" 2>/dev/null || true
+        rm -rf "$APPDIR" 2>/dev/null || {
+            # Last resort: use find to delete individual files
+            find "$APPDIR" -type f -delete 2>/dev/null || true
+            find "$APPDIR" -depth -type d -delete 2>/dev/null || true
+        }
+    }
+fi
 mkdir -p "$APPDIR"
 
 # Create AppDir structure
 mkdir -p "$APPDIR/usr/bin"
 mkdir -p "$APPDIR/usr/lib"
+mkdir -p "$APPDIR/usr/lib/qscan-private"
 mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 
@@ -197,6 +208,81 @@ copy_deps_only() {
     done
 }
 
+# Private dependency bundling for libraries that QScan itself needs but that must
+# not sit on the public AppImage library path because host SANE backends may bind
+# against them through LD_LIBRARY_PATH and fail with ABI mismatches.
+skip_reason_for_private_lib() {
+    local libname=$1
+
+    case "$libname" in
+        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libgcc_s.so*|libstdc++.so*|ld-linux*)
+            echo "core runtime"
+            return 0
+            ;;
+    esac
+
+    case "$libname" in
+        libsane.so*|libsane-*.so*)
+            echo "host SANE/backend ABI coupling"
+            return 0
+            ;;
+    esac
+
+    case "$libname" in
+        libcrypto.so*|libssl.so*)
+            echo "host openssl ABI coupling"
+            return 0
+            ;;
+    esac
+
+    case "$libname" in
+        libGLX.so*|libOpenGL.so*|libEGL.so*|libGLdispatch.so*)
+            echo "host GPU driver coupling"
+            return 0
+            ;;
+    esac
+
+    case "$libname" in
+        libpcre2-8.so*)
+            echo "host GLib/PCRE2 ABI coupling"
+            return 0
+            ;;
+    esac
+
+    return 1
+}
+
+copy_private_deps() {
+    local lib=$1
+    local target_dir=$2
+    local libname reason dep depname
+
+    if [ ! -f "$lib" ]; then
+        return
+    fi
+
+    libname=$(basename "$lib")
+    if reason=$(skip_reason_for_private_lib "$libname"); then
+        return
+    fi
+
+    if [ -f "$target_dir/$libname" ]; then
+        return
+    fi
+
+    cp "$lib" "$target_dir/"
+
+    ldd "$lib" 2>/dev/null | grep "=>" | awk '{print $3}' | while read -r dep; do
+        if [ -n "$dep" ] && [ -f "$dep" ]; then
+            depname=$(basename "$dep")
+            if reason=$(skip_reason_for_private_lib "$depname"); then
+                continue
+            fi
+            copy_private_deps "$dep" "$target_dir"
+        fi
+    done
+}
+
 echo "Bundling dependencies..."
 
 # Get all dependencies of the binary
@@ -213,6 +299,24 @@ ldd "$BINARY" | grep "=>" | awk '{print $3}' | while read -r lib; do
         copy_deps "$lib" "$APPDIR/usr/lib"
     fi
 done
+
+# Bundle libtiff privately for TIFF export support in the AppImage.
+# It must not live on the public AppImage library path because host SANE backends
+# can otherwise bind against the bundled copy and fail with ABI mismatches.
+if ldd "$BINARY" | grep -q "libtiff"; then
+    echo "  - TIFF support detected, bundling libtiff privately..."
+    ldd "$BINARY" | grep "=>" | awk '{print $3}' | while read -r lib; do
+        if [ -n "$lib" ] && [ -f "$lib" ]; then
+            libname=$(basename "$lib")
+            case "$libname" in
+                libtiff.so*|libjpeg.so*|libjbig.so*|libdeflate.so*|liblzma.so*|libzstd.so*|libwebp.so*|libLerc.so*)
+                    echo "    Bundling private TIFF dep: $libname"
+                    copy_private_deps "$lib" "$APPDIR/usr/lib/qscan-private"
+                    ;;
+            esac
+        fi
+    done
+fi
 
 # Bundle fonts if present
 # Some Qt builds rely on a Qt-internal font directory and do not use fontconfig
@@ -468,7 +572,11 @@ APPDIR=$(dirname "$(readlink -f "${0}")")
 export APPDIR
 
 # Set up library paths
-export LD_LIBRARY_PATH="$APPDIR/usr/lib:${LD_LIBRARY_PATH}"
+if [ -d "$APPDIR/usr/lib/qscan-private" ]; then
+    export LD_LIBRARY_PATH="$APPDIR/usr/lib/qscan-private:$APPDIR/usr/lib:${LD_LIBRARY_PATH}"
+else
+    export LD_LIBRARY_PATH="$APPDIR/usr/lib:${LD_LIBRARY_PATH}"
+fi
 
 # Set up Qt plugin path
 export QT_PLUGIN_PATH="$APPDIR/usr/plugins:${QT_PLUGIN_PATH}"

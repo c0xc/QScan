@@ -1273,19 +1273,16 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
         }
         parts << tr("Area: %1").arg(area);
 
-        QString doc = tr("N/A");
-        if (m_scan_source)
+        if (page.hasReportedDocumentSize())
         {
-            const ScanSource::ReportedDocumentSize rep = m_scan_source->reportedDocumentSize();
-            if (rep.valid && !rep.mm_size.isEmpty())
-            {
-                if (!rep.paper_name.isEmpty())
-                    doc = tr("%1 (reported) %2").arg(rep.paper_name, formatMmCompact(rep.mm_size));
-                else
-                    doc = tr("%1 (reported)").arg(formatMmCompact(rep.mm_size));
-            }
+            QString doc;
+            if (!page.reportedPaperName().isEmpty())
+                doc = tr("%1 (reported) %2").arg(page.reportedPaperName(), formatMmCompact(page.reportedDocumentSizeMm()));
+            else
+                doc = tr("%1 (reported)").arg(formatMmCompact(page.reportedDocumentSizeMm()));
+
+            parts << tr("Doc: %1").arg(doc);
         }
-        parts << tr("Doc: %1").arg(doc);
 
         parts << tr("Img: %1").arg(formatPx(image.size()));
         m_size_status_label->setText(parts.join(tr(" · ")));

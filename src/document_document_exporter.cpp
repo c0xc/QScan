@@ -21,7 +21,6 @@
 #include "document/documentexporter.hpp"
 
 #include <QDir>
-#include <QDebug>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageWriter>
@@ -57,54 +56,6 @@ lowerSuffix(const QString &path)
 {
     const QString s = QFileInfo(path).suffix().trimmed().toLower();
     return s;
-}
-
-static QString
-debugExportDumpDir()
-{
-    return QString::fromLocal8Bit(qgetenv("QSCAN_DEBUG_EXPORT_DUMP_DIR")).trimmed();
-}
-
-static void
-dumpPdfDebugImage(const QString &pdf_path,
-                  const QString &kind,
-                  int page_index,
-                  const QImage &image)
-{
-    const QString dump_dir_path = debugExportDumpDir();
-    if (dump_dir_path.isEmpty() || image.isNull())
-        return;
-
-    QDir dump_dir(dump_dir_path);
-    if (!dump_dir.exists() && !dump_dir.mkpath(QStringLiteral(".")))
-    {
-        qWarning().noquote()
-            << QStringLiteral("[ExportPDF] failed to create debug dump dir <%1>")
-                .arg(dump_dir_path);
-        return;
-    }
-
-    const QString base_name = QFileInfo(pdf_path).completeBaseName();
-    const QString file_name = QStringLiteral("%1_p%2_%3.png")
-        .arg(base_name)
-        .arg(page_index + 1, 2, 10, QLatin1Char('0'))
-        .arg(kind);
-    const QString out_path = dump_dir.filePath(file_name);
-    if (!image.save(out_path))
-    {
-        qWarning().noquote()
-            << QStringLiteral("[ExportPDF] failed to save debug dump <%1>")
-                .arg(out_path);
-        return;
-    }
-
-    qInfo().noquote()
-        << QStringLiteral("[ExportPDF] debug dump saved page=%1 kind=%2 path=<%3> size=%4x%5")
-            .arg(page_index)
-            .arg(kind)
-            .arg(out_path)
-            .arg(image.width())
-            .arg(image.height());
 }
 
 static QString
@@ -149,11 +100,19 @@ resolvePageSizeMm(const ScannedPage &page, const QImage &image, QSizeF &mm_out, 
     else if (page.scanResolutionDpi() > 0)
         dpi_out = page.scanResolutionDpi();
 
-    //If the page has been cropped (has hidden export modifications),
-    //ignore the reported document size and use the actual processed image dimensions
-    //This ensures cropped pages get the correct PDF page size
-    const bool has_crop_modifications = page.hasHiddenExportModifications();
-    if (!has_crop_modifications && page.hasReportedDocumentSize())
+    //Only geometry-changing crop should override a reported document size
+    //Other export-only edits like brightness must not affect physical page size
+    const QRectF unit(0.0, 0.0, 1.0, 1.0);
+    bool has_export_crop = false;
+    if (page.cropMode() != ScannedPage::CropOff)
+    {
+        if (page.isCameraInput())
+            has_export_crop = page.autoCropApplied() && page.hasCameraDocument();
+        else
+            has_export_crop = page.cropRect().isValid() && page.cropRect() != unit;
+    }
+
+    if (!has_export_crop && page.hasReportedDocumentSize())
     {
         mm_out = page.reportedDocumentSizeMm();
         if (!mm_out.isEmpty())
@@ -179,6 +138,16 @@ resolvePageSizeMm(const ScannedPage &page, const QImage &image, QSizeF &mm_out, 
     mm_out = QSizeF(w_mm, h_mm);
     dpi_out = 72; //Set fallback DPI
     return !mm_out.isEmpty();
+}
+
+static int
+resolvePageResolutionDpi(const ScannedPage &page)
+{
+    if (page.hasEffectiveResolutionDpi())
+        return page.effectiveResolutionDpi();
+    if (page.scanResolutionDpi() > 0)
+        return page.scanResolutionDpi();
+    return 0;
 }
 
 static QString
@@ -461,20 +430,6 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
     {
         const ScannedPage &page = doc.page(i);
         const QImage image = first ? first_image : page.processedImage();
-        qInfo().noquote()
-            << QStringLiteral("[ExportPDF] page=%1 cropMode=%2 cropRect=(%3,%4,%5,%6) raw=%7x%8 processed=%9x%10 autoApplied=%11 backend=%12")
-                .arg(i)
-                .arg((int)page.cropMode())
-                .arg(page.cropRect().x(), 0, 'f', 4)
-                .arg(page.cropRect().y(), 0, 'f', 4)
-                .arg(page.cropRect().width(), 0, 'f', 4)
-                .arg(page.cropRect().height(), 0, 'f', 4)
-                .arg(page.rawImage().width())
-                .arg(page.rawImage().height())
-                .arg(image.width())
-                .arg(image.height())
-                .arg(page.autoCropApplied() ? QStringLiteral("yes") : QStringLiteral("no"))
-                .arg(page.backendKind());
         if (image.isNull())
         {
             m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
@@ -513,22 +468,8 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
         const int y = (page_rect.height() - target_size.height()) / 2;
         const QRect centered(page_rect.x() + x, page_rect.y() + y, target_size.width(), target_size.height());
 
-        QImage composed_page;
-        if (!debugExportDumpDir().isEmpty() && page_rect.width() > 0 && page_rect.height() > 0)
-        {
-            composed_page = QImage(page_rect.size(), QImage::Format_RGB32);
-            composed_page.fill(Qt::white);
-
-            QPainter composed_painter(&composed_page);
-            const QRect local_centered(x, y, target_size.width(), target_size.height());
-            composed_painter.drawImage(local_centered, image);
-        }
-
         painter.fillRect(page_rect, Qt::white);
         painter.drawImage(centered, image);
-
-        dumpPdfDebugImage(path, QStringLiteral("source"), i, image);
-        dumpPdfDebugImage(path, QStringLiteral("page"), i, composed_page);
     }
 
     painter.end();
@@ -675,6 +616,7 @@ DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
         const uint32_t height = (uint32_t)image.height();
         const uint16_t samples_per_pixel = grayscale ? 1 : 3;
         const uint16_t photometric = grayscale ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB;
+        const int dpi = resolvePageResolutionDpi(page);
 
         TIFFSetField(tiff_file, TIFFTAG_IMAGEWIDTH, width);
         TIFFSetField(tiff_file, TIFFTAG_IMAGELENGTH, height);
@@ -686,6 +628,14 @@ DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
         TIFFSetField(tiff_file, TIFFTAG_COMPRESSION, COMPRESSION_LZW);
         TIFFSetField(tiff_file, TIFFTAG_SOFTWARE, "QScan");
         TIFFSetField(tiff_file, TIFFTAG_SUBFILETYPE, 0);
+        TIFFSetField(tiff_file, TIFFTAG_PAGENUMBER, (uint16_t)i, (uint16_t)doc.pageCount());
+
+        if (dpi > 0)
+        {
+            TIFFSetField(tiff_file, TIFFTAG_RESOLUTIONUNIT, RESUNIT_INCH);
+            TIFFSetField(tiff_file, TIFFTAG_XRESOLUTION, (float)dpi);
+            TIFFSetField(tiff_file, TIFFTAG_YRESOLUTION, (float)dpi);
+        }
 
         if (page.scanTime().isValid())
         {
