@@ -117,6 +117,10 @@ if(QSCAN_ENABLE_QPDF)
         message(STATUS "QPDF enabled: PDF metadata injection")
         add_compile_definitions(HAVE_QPDF=1)
         include_directories(${QPDF_INCLUDE_DIRS})
+        # newUnicodeString() was added in qpdf 8.4.0; flag its presence for the compat helper
+        if(QPDF_VERSION VERSION_GREATER_EQUAL "8.4.0")
+            add_compile_definitions(HAVE_QPDF_UNICODE_STRING=1)
+        endif()
     else()
         message(STATUS "QPDF not found: Extra PDF metadata not supported")
     endif()
@@ -251,6 +255,7 @@ if(QT_VERSION_MAJOR EQUAL 6)
         $<$<BOOL:${QSCAN_HAVE_QTSVG}>:Qt6::Svg>
         $<$<BOOL:${QSCAN_HAVE_QTCAMERA}>:Qt6::Multimedia>
         ${SANE_LIBRARIES}
+        ${CMAKE_DL_LIBS}
     )
 else()
     target_link_libraries(qscan
@@ -262,6 +267,7 @@ else()
         $<$<BOOL:${QSCAN_HAVE_QTSVG}>:Qt5::Svg>
         $<$<BOOL:${QSCAN_HAVE_QTCAMERA}>:Qt5::Multimedia>
         ${SANE_LIBRARIES}
+        ${CMAKE_DL_LIBS}
     )
 endif()
 

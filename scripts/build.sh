@@ -166,7 +166,7 @@ if [ $? -eq 0 ]; then
             echo "========================================"
             echo "AppImage created successfully!"
             echo "========================================"
-            ls -lh "$PROJECT_DIR"/*.AppImage 2>/dev/null || echo "AppImage file not found in expected location"
+            ls -lh "$BUILD_DIR"/QScan-x86_64.AppImage 2>/dev/null || echo "AppImage file not found in expected location"
         else
             echo "Warning: AppImage creation failed"
         fi

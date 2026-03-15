@@ -48,6 +48,34 @@
 #include <string>
 #endif
 
+#ifdef HAVE_QPDF
+//Compat wrapper: newUnicodeString() was added in qpdf 8.4.0.
+//Older versions (Rocky 8: 7.1.1) only have newString(); encode as UTF-16BE with
+//BOM so non-ASCII characters survive on both old and new qpdf.
+static inline QPDFObjectHandle
+pdfStr(const std::string &utf8)
+{
+#ifdef HAVE_QPDF_UNICODE_STRING
+    return QPDFObjectHandle::newUnicodeString(utf8);
+#else
+    //Manual UTF-16BE with BOM for PDF Unicode string encoding (PDF spec §7.9.2.2)
+    const QString qs = QString::fromUtf8(utf8.c_str());
+    const QList<uint> ucs4 = qs.toUcs4();
+    QByteArray raw;
+    raw.reserve(2 + ucs4.size() * 2);
+    raw.append('\xfe'); raw.append('\xff');
+    for (uint cp : ucs4)
+    {
+        //Basic Multilingual Plane only; surrogate pairs not needed for metadata
+        const ushort u = static_cast<ushort>(cp & 0xffff);
+        raw.append(static_cast<char>((u >> 8) & 0xff));
+        raw.append(static_cast<char>(u & 0xff));
+    }
+    return QPDFObjectHandle::newString(std::string(raw.data(), raw.size()));
+#endif
+}
+#endif
+
 namespace
 {
 
@@ -188,11 +216,11 @@ injectPdfMetadataWithQpdf(const Document &doc,
         const QString creation_date = formatPdfDateUtc(doc.createdTime());
 
         if (!title.isEmpty())
-            info.replaceKey("/Title", QPDFObjectHandle::newUnicodeString(title.toUtf8().toStdString()));
+            info.replaceKey("/Title", pdfStr(title.toUtf8().toStdString()));
         if (!creator.isEmpty())
-            info.replaceKey("/Creator", QPDFObjectHandle::newUnicodeString(creator.toUtf8().toStdString()));
+            info.replaceKey("/Creator", pdfStr(creator.toUtf8().toStdString()));
         if (!author.isEmpty())
-            info.replaceKey("/Author", QPDFObjectHandle::newUnicodeString(author.toUtf8().toStdString()));
+            info.replaceKey("/Author", pdfStr(author.toUtf8().toStdString()));
         if (!creation_date.isEmpty())
         {
             info.replaceKey("/CreationDate", QPDFObjectHandle::newString(creation_date.toStdString()));
@@ -229,27 +257,27 @@ injectPdfMetadataWithQpdf(const Document &doc,
         if (!backend_kinds_list.isEmpty())
             keywords << QStringLiteral("backend=%1").arg(backend_kinds_text);
 
-        info.replaceKey("/Keywords", QPDFObjectHandle::newUnicodeString(keywords.join(QStringLiteral("; ")).toStdString()));
+        info.replaceKey("/Keywords", pdfStr(keywords.join(QStringLiteral("; ")).toStdString()));
 
         //Custom fields (exact values; may be ignored by some consumers)
-        info.replaceKey("/QScanPageCount", QPDFObjectHandle::newUnicodeString(QString::number(doc.pageCount()).toStdString()));
+        info.replaceKey("/QScanPageCount", pdfStr(QString::number(doc.pageCount()).toStdString()));
         if (!scanner_names_text.isEmpty())
-            info.replaceKey("/QScanScannerNames", QPDFObjectHandle::newUnicodeString(scanner_names_text.toUtf8().toStdString()));
+            info.replaceKey("/QScanScannerNames", pdfStr(scanner_names_text.toUtf8().toStdString()));
 
         if (!scanner_descriptions.isEmpty())
         {
             QStringList desc_list = scanner_descriptions.values();
             desc_list.sort();
-            info.replaceKey("/QScanScannerDescriptions", QPDFObjectHandle::newUnicodeString(desc_list.join(QStringLiteral("; ")).toUtf8().toStdString()));
+            info.replaceKey("/QScanScannerDescriptions", pdfStr(desc_list.join(QStringLiteral("; ")).toUtf8().toStdString()));
         }
 
         if (!backend_kinds_text.isEmpty())
-            info.replaceKey("/QScanBackendKinds", QPDFObjectHandle::newUnicodeString(backend_kinds_text.toUtf8().toStdString()));
+            info.replaceKey("/QScanBackendKinds", pdfStr(backend_kinds_text.toUtf8().toStdString()));
 
         if (!doc.creatorProgram().trimmed().isEmpty())
-            info.replaceKey("/QScanCreatorApp", QPDFObjectHandle::newUnicodeString(doc.creatorProgram().trimmed().toUtf8().toStdString()));
+            info.replaceKey("/QScanCreatorApp", pdfStr(doc.creatorProgram().trimmed().toUtf8().toStdString()));
         if (!doc.creatorAuthor().trimmed().isEmpty())
-            info.replaceKey("/QScanCreatorAuthor", QPDFObjectHandle::newUnicodeString(doc.creatorAuthor().trimmed().toUtf8().toStdString()));
+            info.replaceKey("/QScanCreatorAuthor", pdfStr(doc.creatorAuthor().trimmed().toUtf8().toStdString()));
 
         QPDFWriter writer(pdf, out_pdf.toStdString().c_str());
         writer.setStaticID(true);

@@ -20,6 +20,7 @@ APPDIR="$PROJECT_DIR/AppDir"
 BINARY="$BUILD_DIR/qscan"
 APP_BINARY="$APPDIR/usr/bin/qscan"
 ANALYZE_BINARY="/tmp/qscan-appimage-qscan"
+APPIMAGE_OUTPUT="${APPIMAGE_OUTPUT:-$BUILD_DIR/QScan-x86_64.AppImage}"
 
 # If the build disabled the GStreamer webcam backend, prefer using host GStreamer
 # for Qt Multimedia to avoid mixing bundled core libs with host plugins.
@@ -83,16 +84,16 @@ mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 
 # Copy binary
 echo "Copying binary..."
-cp "$BINARY" "$APPDIR/usr/bin/"
+command cp -f "$BINARY" "$APPDIR/usr/bin/"
 chmod +x "$BINARY" "$APP_BINARY" 2>/dev/null || chmod +x "$APP_BINARY"
-cp "$APP_BINARY" "$ANALYZE_BINARY"
+command cp -f "$APP_BINARY" "$ANALYZE_BINARY"
 chmod +x "$ANALYZE_BINARY"
 
 # Return 0 with a reason string when a library should stay host-side
 skip_reason_for_lib() {
     local libname=$1
 
-    #Keep glibc/libstdc++/toolchain runtime on host
+    # Keep glibc/libstdc++/toolchain runtime on host
     case "$libname" in
         libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libgcc_s.so*|libstdc++.so*|ld-linux*)
             echo "core runtime"
@@ -100,7 +101,7 @@ skip_reason_for_lib() {
             ;;
     esac
 
-    #Keep SANE host-side so distro/vendor backends match the host libs
+    # Keep SANE host-side so distro/vendor backends match the host libs
     case "$libname" in
         libsane.so*|libsane-*.so*)
             echo "host SANE/backend ABI coupling"
@@ -108,8 +109,8 @@ skip_reason_for_lib() {
             ;;
     esac
 
-    #Do not bundle GL dispatch stack
-    #These are resolved through the host GPU driver stack; bundling leads to driver mismatch
+    # Do not bundle GL dispatch stack
+    # These are resolved through the host GPU driver stack; bundling leads to driver mismatch
     case "$libname" in
         libGLX.so*|libOpenGL.so*|libEGL.so*|libGLdispatch.so*)
             echo "host GPU driver coupling"
@@ -117,12 +118,12 @@ skip_reason_for_lib() {
             ;;
     esac
 
-    #Do not bundle OpenSSL/JPEG/TIFF
-    #If these are bundled, host SANE backends loaded with dlopen() can bind against
-    #the AppImage copy first (due to LD_LIBRARY_PATH), then fail with unresolved
-    #versioned symbols because backend and transitive host deps were built against a
-    #different distro toolchain set.
-    #Observed failures:
+    # Do not bundle OpenSSL/JPEG/TIFF
+    # If these are bundled, host SANE backends loaded with dlopen() can bind against
+    # the AppImage copy first (due to LD_LIBRARY_PATH), then fail with unresolved
+    # versioned symbols because backend and transitive host deps were built against a
+    # different distro toolchain set.
+    # Observed failures:
     # - hpaio backend: OPENSSL_3.3.0 not found via AppImage libcrypto/libssl
     # - airscan backend: LIBJPEG_6.2 symbol mismatch via libtiff/libjpeg chain
     case "$libname" in
@@ -132,8 +133,8 @@ skip_reason_for_lib() {
             ;;
     esac
 
-    #Do not bundle PCRE2
-    #Host GLib may load it through LD_LIBRARY_PATH and then reject symbol/version info
+    # Do not bundle PCRE2
+    # Host GLib may load it through LD_LIBRARY_PATH and then reject symbol/version info
     case "$libname" in
         libpcre2-8.so*)
             echo "host GLib/PCRE2 ABI coupling"
@@ -141,9 +142,28 @@ skip_reason_for_lib() {
             ;;
     esac
 
-    #When the build disables the in-app GStreamer backend, avoid bundling any gst/glib
-    #runtime set. Qt Multimedia then stays aligned with the host plugin stack instead
-    #of mixing host plugins with bundled core libs.
+    # Do not bundle libselinux
+    # AppImage runtime may execute host tools (e.g. mkdir) before AppRun and those can
+    # bind against bundled libselinux via LD_LIBRARY_PATH, then fail on older glibc
+    case "$libname" in
+        libselinux.so*)
+            echo "host coreutils/libselinux ABI coupling"
+            return 0
+            ;;
+    esac
+
+    # Do not bundle Kerberos libs
+    # These link against OpenSSL and can require OpenSSL symbols not available on older distros
+    case "$libname" in
+        libkrb5.so*|libk5crypto.so*|libcom_err.so*|libkrb5support.so*|libgssapi_krb5.so*)
+            echo "host Kerberos/OpenSSL ABI coupling"
+            return 0
+            ;;
+    esac
+
+    # When the build disables the in-app GStreamer backend, avoid bundling any gst/glib
+    # runtime set. Qt Multimedia then stays aligned with the host plugin stack instead
+    # of mixing host plugins with bundled core libs.
     if [ "$QSCAN_BUNDLE_GSTREAMER" -eq 0 ]; then
         case "$libname" in
             libgst*.so*|libgstreamer-1.0.so*)
@@ -250,6 +270,20 @@ skip_reason_for_private_lib() {
     case "$libname" in
         libpcre2-8.so*)
             echo "host GLib/PCRE2 ABI coupling"
+            return 0
+            ;;
+    esac
+
+    case "$libname" in
+        libselinux.so*)
+            echo "host coreutils/libselinux ABI coupling"
+            return 0
+            ;;
+    esac
+
+    case "$libname" in
+        libkrb5.so*|libk5crypto.so*|libcom_err.so*|libkrb5support.so*|libgssapi_krb5.so*)
+            echo "host Kerberos/OpenSSL ABI coupling"
             return 0
             ;;
     esac
@@ -450,8 +484,15 @@ done
 # get a clear UI error about the true ABI mismatch root cause.
 rm -f "$APPDIR/usr/lib/libcrypto.so"* "$APPDIR/usr/lib/libssl.so"* "$APPDIR/usr/lib/libjpeg.so"* "$APPDIR/usr/lib/libtiff.so"* 2>/dev/null || true
 
+# Hard fail-safe: keep Kerberos libs host-side to avoid OpenSSL symbol mismatches
+rm -f "$APPDIR/usr/lib/libkrb5.so"* "$APPDIR/usr/lib/libk5crypto.so"* "$APPDIR/usr/lib/libkrb5support.so"* "$APPDIR/usr/lib/libgssapi_krb5.so"* 2>/dev/null || true
+
 # Hard fail-safe: remove libpcre2 to avoid host GLib version/symbol conflict
 rm -f "$APPDIR/usr/lib/libpcre2-8.so"* 2>/dev/null || true
+
+# Hard fail-safe: keep libselinux host-side to avoid AppImage runtime/coreutils
+# glibc symbol mismatches on older target distros
+rm -f "$APPDIR/usr/lib/libselinux.so"* 2>/dev/null || true
 
 # Bundle the basic font stack explicitly
 # Qt may dlopen() fontconfig at runtime, so it might not show up in ldd output
@@ -683,25 +724,25 @@ echo "Creating AppImage with appimagetool..."
 export ARCH=x86_64
 
 if command -v appimagetool &> /dev/null; then
-    appimagetool "$APPDIR" "$PROJECT_DIR/QScan-x86_64.AppImage"
+    appimagetool "$APPDIR" "$APPIMAGE_OUTPUT"
 elif [ -f "/opt/appimagetool/AppRun" ]; then
-    /opt/appimagetool/AppRun "$APPDIR" "$PROJECT_DIR/QScan-x86_64.AppImage"
+    /opt/appimagetool/AppRun "$APPDIR" "$APPIMAGE_OUTPUT"
 else
     echo "Error: appimagetool not found. Cannot create AppImage."
     echo "AppDir is ready at: $APPDIR"
     exit 1
 fi
 
-if [ -f "$PROJECT_DIR/QScan-x86_64.AppImage" ]; then
+if [ -f "$APPIMAGE_OUTPUT" ]; then
     echo ""
     echo "========================================"
     echo "AppImage created successfully!"
-    echo "Location: $PROJECT_DIR/QScan-x86_64.AppImage"
-    echo "Size: $(du -h "$PROJECT_DIR/QScan-x86_64.AppImage" | cut -f1)"
+    echo "Location: $APPIMAGE_OUTPUT"
+    echo "Size: $(du -h "$APPIMAGE_OUTPUT" | cut -f1)"
     echo "========================================"
     
     # Make it executable
-    chmod +x "$PROJECT_DIR/QScan-x86_64.AppImage"
+    chmod +x "$APPIMAGE_OUTPUT"
 else
     echo ""
     echo "Error: AppImage was not created"
