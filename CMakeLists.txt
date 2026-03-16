@@ -103,9 +103,8 @@ else()
     endif()
 endif()
 
-# Find SANE
+# SANE is loaded at runtime via dlopen (no link-time or compile-time dependency)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(SANE REQUIRED sane-backends)
 
 # Optional qpdf library (PDF metadata post-processing)
 # NOTE: This is the external "qpdf" library, NOT QtPdf
@@ -152,6 +151,15 @@ endif()
 # OpenCV support for image processing like camera auto-crop - optional
 option(QSCAN_ENABLE_OPENCV "Enable OpenCV for advanced image processing" OFF)
 
+# Optional AnyScan mobile source backend
+option(QSCAN_ENABLE_MOBILE_SOURCE "Enable AnyScan mobile source backend" OFF)
+if(QSCAN_ENABLE_MOBILE_SOURCE)
+    add_compile_definitions(QSCAN_ENABLE_MOBILE_SOURCE=1)
+    message(STATUS "Mobile source enabled: AnyScan phone capture backend")
+else()
+    message(STATUS "Mobile source disabled")
+endif()
+
 if(QSCAN_ENABLE_OPENCV)
     # Only require core and imgproc modules (not the full OpenCV suite)
     find_package(OpenCV REQUIRED COMPONENTS core imgproc)
@@ -164,7 +172,6 @@ endif()
 # Include directories
 include_directories(
     ${CMAKE_SOURCE_DIR}/inc
-    ${SANE_INCLUDE_DIRS}
 )
 
 if(TIFF_FOUND)
@@ -205,7 +212,6 @@ set(SOURCES
     src/scan_escl_compatibility_detector.cpp
     src/scan_escl_url.cpp
     src/scan_webcam_source.cpp
-    src/scan_mobile_source.cpp
     
     # GUI
     src/gui_mainwindow.cpp
@@ -233,13 +239,17 @@ set(HEADERS_WITH_MOC
     inc/scan/scanner_source.hpp
     inc/scan/webcam_source.hpp
     inc/scan/scan_manager.hpp
-    inc/scan/mobile_source.hpp
     inc/gui/mainwindow.hpp
     inc/gui/scanpreviewwidget.hpp
     inc/gui/pagelistwidget.hpp
     inc/gui/scannerselector.hpp
     inc/gui/scancontrolpanel.hpp
 )
+
+if(QSCAN_ENABLE_MOBILE_SOURCE)
+    list(APPEND SOURCES src/scan_mobile_source.cpp)
+    list(APPEND HEADERS_WITH_MOC inc/scan/mobile_source.hpp)
+endif()
 
 # Create executable
 add_executable(qscan ${SOURCES} ${HEADERS_WITH_MOC})
@@ -254,7 +264,6 @@ if(QT_VERSION_MAJOR EQUAL 6)
         $<$<BOOL:${QSCAN_HAVE_QTPDF}>:Qt6::Pdf>
         $<$<BOOL:${QSCAN_HAVE_QTSVG}>:Qt6::Svg>
         $<$<BOOL:${QSCAN_HAVE_QTCAMERA}>:Qt6::Multimedia>
-        ${SANE_LIBRARIES}
         ${CMAKE_DL_LIBS}
     )
 else()
@@ -266,7 +275,6 @@ else()
         $<$<BOOL:${QSCAN_HAVE_QTPDF}>:Qt5::Pdf>
         $<$<BOOL:${QSCAN_HAVE_QTSVG}>:Qt5::Svg>
         $<$<BOOL:${QSCAN_HAVE_QTCAMERA}>:Qt5::Multimedia>
-        ${SANE_LIBRARIES}
         ${CMAKE_DL_LIBS}
     )
 endif()
@@ -295,9 +303,6 @@ if(QSCAN_ENABLE_QPDF AND QPDF_FOUND)
     target_link_libraries(qscan ${QPDF_LIBRARIES})
     target_link_directories(qscan PRIVATE ${QPDF_LIBRARY_DIRS})
 endif()
-
-# Link directories
-target_link_directories(qscan PRIVATE ${SANE_LIBRARY_DIRS})
 
 # Installation
 install(TARGETS qscan DESTINATION bin)

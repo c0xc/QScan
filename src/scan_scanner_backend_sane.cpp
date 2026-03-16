@@ -27,9 +27,6 @@
 #include <poll.h>
 #include <strings.h>
 
-#include <sane/sane.h>
-#include <sane/saneopts.h>
-
 #include <QByteArray>
 #include <QDir>
 #include <QElapsedTimer>
@@ -40,17 +37,144 @@
 #include "scan/scan_device_info.hpp"
 #include "scan/scanner_backend.hpp"
 
-#ifndef SANE_NAME_SCAN_RESOLUTION
+//SANE ABI type definitions (stable since SANE 1.0)
+//Defined inline so the binary has no link-time or compile-time dependency on sane-devel.
+//At runtime, libsane.so.1 is loaded via dlopen and all function calls go through resolved
+//pointers. If libsane is absent, the app starts normally — camera/eSCL/import/export work.
+//
+//Future improvement: move SANE calls into a separate helper process to fully isolate the
+//loader environment and eliminate the AppImage lib-conflict class where host SANE backends
+//fail to load due to bundled OpenSSL/JPEG/TIFF (see enterSaneEnvIfNeeded for the current
+//in-process workaround).
+
+typedef int SANE_Bool;
+typedef int SANE_Int;
+typedef int SANE_Fixed;
+typedef int SANE_Word;
+typedef char SANE_Char;
+typedef const SANE_Char *SANE_String_Const;
+typedef SANE_Char *SANE_String;
+typedef unsigned char SANE_Byte;
+typedef void *SANE_Handle;
+
+#define SANE_FALSE 0
+#define SANE_TRUE  1
+
+typedef enum
+{
+    SANE_STATUS_GOOD = 0, SANE_STATUS_UNSUPPORTED, SANE_STATUS_CANCELLED,
+    SANE_STATUS_DEVICE_BUSY, SANE_STATUS_INVAL, SANE_STATUS_EOF,
+    SANE_STATUS_JAMMED, SANE_STATUS_NO_DOCS, SANE_STATUS_COVER_OPEN,
+    SANE_STATUS_IO_ERROR, SANE_STATUS_NO_MEM, SANE_STATUS_ACCESS_DENIED
+} SANE_Status;
+
+typedef enum
+{
+    SANE_TYPE_BOOL = 0, SANE_TYPE_INT, SANE_TYPE_FIXED,
+    SANE_TYPE_STRING, SANE_TYPE_BUTTON, SANE_TYPE_GROUP
+} SANE_Value_Type;
+
+typedef enum
+{
+    SANE_UNIT_NONE = 0, SANE_UNIT_PIXEL, SANE_UNIT_BIT,
+    SANE_UNIT_MM, SANE_UNIT_DPI, SANE_UNIT_PERCENT, SANE_UNIT_MICROSECOND
+} SANE_Unit;
+
+typedef enum
+{
+    SANE_CONSTRAINT_NONE = 0, SANE_CONSTRAINT_RANGE,
+    SANE_CONSTRAINT_WORD_LIST, SANE_CONSTRAINT_STRING_LIST
+} SANE_Constraint_Type;
+
+typedef enum
+{
+    SANE_ACTION_GET_VALUE = 0, SANE_ACTION_SET_VALUE, SANE_ACTION_SET_AUTO
+} SANE_Action;
+
+typedef enum
+{
+    SANE_FRAME_GRAY = 0, SANE_FRAME_RGB,
+    SANE_FRAME_RED, SANE_FRAME_GREEN, SANE_FRAME_BLUE
+} SANE_Frame;
+
+typedef void (*SANE_Auth_Callback)(SANE_String_Const, SANE_Char *, SANE_Char *);
+
+typedef struct { SANE_Word min; SANE_Word max; SANE_Word quant; } SANE_Range;
+
+typedef struct
+{
+    SANE_String_Const name;
+    SANE_String_Const title;
+    SANE_String_Const desc;
+    SANE_Value_Type type;
+    SANE_Unit unit;
+    SANE_Int size;
+    SANE_Int cap;
+    SANE_Constraint_Type constraint_type;
+    union
+    {
+        const SANE_String_Const *string_list;
+        const SANE_Word *word_list;
+        const SANE_Range *range;
+    } constraint;
+} SANE_Option_Descriptor;
+
+typedef struct
+{
+    SANE_String_Const name;
+    SANE_String_Const vendor;
+    SANE_String_Const model;
+    SANE_String_Const type;
+} SANE_Device;
+
+typedef struct
+{
+    SANE_Frame format;
+    SANE_Bool last_frame;
+    SANE_Int bytes_per_line;
+    SANE_Int pixels_per_line;
+    SANE_Int lines;
+    SANE_Int depth;
+} SANE_Parameters;
+
+#define SANE_CAP_SOFT_SELECT  1
+#define SANE_CAP_INACTIVE    32
+
+#define SANE_FIXED_SCALE_SHIFT 16
+#define SANE_FIX(v)    ((SANE_Fixed)((v) * (1 << SANE_FIXED_SCALE_SHIFT)))
+#define SANE_UNFIX(v)  ((double)(v) / (1 << SANE_FIXED_SCALE_SHIFT))
+
+#define SANE_VERSION_MAJOR(code) ((((SANE_Word)(code)) >> 24) & 0xff)
+#define SANE_VERSION_MINOR(code) ((((SANE_Word)(code)) >> 16) & 0xff)
+#define SANE_VERSION_BUILD(code) ((((SANE_Word)(code)) >>  0) & 0xffff)
+
 #define SANE_NAME_SCAN_RESOLUTION "resolution"
-#endif
+#define SANE_NAME_SCAN_MODE       "mode"
+#define SANE_NAME_SCAN_SOURCE     "source"
+#define SANE_NAME_SCAN_TL_X      "tl-x"
+#define SANE_NAME_SCAN_TL_Y      "tl-y"
+#define SANE_NAME_SCAN_BR_X      "br-x"
+#define SANE_NAME_SCAN_BR_Y      "br-y"
 
-#ifndef SANE_NAME_SCAN_MODE
-#define SANE_NAME_SCAN_MODE "mode"
-#endif
+//Runtime SANE function pointers (null until loadSaneLibrary() resolves them)
+//These shadow the original sane_*() symbol names so existing call sites work unchanged
+static SANE_Status (*sane_init)(SANE_Int *, SANE_Auth_Callback) = nullptr;
+static void (*sane_exit)(void) = nullptr;
+static SANE_Status (*sane_get_devices)(const SANE_Device ***, SANE_Bool) = nullptr;
+static SANE_Status (*sane_open)(SANE_String_Const, SANE_Handle *) = nullptr;
+static void (*sane_close)(SANE_Handle) = nullptr;
+static const SANE_Option_Descriptor *(*sane_get_option_descriptor)(SANE_Handle, SANE_Int) = nullptr;
+static SANE_Status (*sane_control_option)(SANE_Handle, SANE_Int, SANE_Action, void *, SANE_Int *) = nullptr;
+static SANE_Status (*sane_get_parameters)(SANE_Handle, SANE_Parameters *) = nullptr;
+static SANE_Status (*sane_start)(SANE_Handle) = nullptr;
+static SANE_Status (*sane_read)(SANE_Handle, SANE_Byte *, SANE_Int, SANE_Int *) = nullptr;
+static void (*sane_cancel)(SANE_Handle) = nullptr;
+static SANE_String_Const (*sane_strstatus)(SANE_Status) = nullptr;
+static SANE_Status (*sane_get_select_fd)(SANE_Handle, SANE_Int *) = nullptr;
 
-#ifndef SANE_NAME_SCAN_SOURCE
-#define SANE_NAME_SCAN_SOURCE "source"
-#endif
+static void *g_sane_lib_handle = nullptr;
+static bool g_sane_lib_load_attempted = false;
+static bool g_sane_lib_available = false;
 
 static bool g_sane_initialized = false;
 static int g_sane_ref_count = 0;
@@ -80,6 +204,14 @@ sanitizeLdLibraryPathForSane(const QByteArray &ld_library_path,
                             QList<QByteArray> &removed_out,
                             bool &appdir_available_out)
 {
+    //Workaround for AppImage lib-conflict class
+    //When running from an AppImage, LD_LIBRARY_PATH includes AppImage lib dirs.
+    //Host SANE backends (e.g. hpaio) are loaded by libsane via dlopen and may
+    //transitively pull in host OpenSSL/JPEG/TIFF — which then clash with the
+    //AppImage-bundled versions visible through LD_LIBRARY_PATH.
+    //This strips AppImage paths before SANE init to let host backends find their
+    //matching host libs. A helper process would eliminate this workaround entirely
+    //by running SANE in a separate process with a clean loader environment.
     sanitized_out = ld_library_path;
     removed_out.clear();
 
@@ -173,9 +305,16 @@ maybeRestoreSaneDebugEnv()
 static void
 logLoadedSaneLibraryForDebug()
 {
+    if (!g_sane_lib_available || !sane_init)
+    {
+        Debug(QS("SANE: library not loaded; cannot determine libsane path"));
+        return;
+    }
+
     Dl_info info;
     memset(&info, 0, sizeof(info));
-    if (dladdr((void *)&sane_init, &info) == 0)
+    //sane_init is a function pointer resolved via dlopen; pass the target address
+    if (dladdr(reinterpret_cast<void *>(sane_init), &info) == 0)
     {
         Debug(QS("SANE: dladdr(sane_init) failed; cannot determine libsane path"));
         return;
@@ -260,11 +399,83 @@ leaveSaneEnvIfNeeded()
     maybeRestoreSaneDebugEnv();
 }
 
+template<typename T>
+static bool
+resolveSaneSym(T &ptr, const char *name)
+{
+    ptr = reinterpret_cast<T>(dlsym(g_sane_lib_handle, name));
+    return ptr != nullptr;
+}
+
+//Load libsane.so.1 at runtime via dlopen
+//Called once on first SANE access; if absent, SANE is disabled gracefully
+static bool
+loadSaneLibrary()
+{
+    if (g_sane_lib_load_attempted)
+        return g_sane_lib_available;
+
+    g_sane_lib_load_attempted = true;
+
+    dlerror();
+    g_sane_lib_handle = dlopen("libsane.so.1", RTLD_NOW);
+    if (!g_sane_lib_handle)
+    {
+        Debug(QS("SANE: dlopen(libsane.so.1) failed: %s \u2014 SANE backend disabled", dlerror()));
+        return false;
+    }
+
+    bool ok = true;
+    ok = ok && resolveSaneSym(sane_init, "sane_init");
+    ok = ok && resolveSaneSym(sane_exit, "sane_exit");
+    ok = ok && resolveSaneSym(sane_get_devices, "sane_get_devices");
+    ok = ok && resolveSaneSym(sane_open, "sane_open");
+    ok = ok && resolveSaneSym(sane_close, "sane_close");
+    ok = ok && resolveSaneSym(sane_get_option_descriptor, "sane_get_option_descriptor");
+    ok = ok && resolveSaneSym(sane_control_option, "sane_control_option");
+    ok = ok && resolveSaneSym(sane_get_parameters, "sane_get_parameters");
+    ok = ok && resolveSaneSym(sane_start, "sane_start");
+    ok = ok && resolveSaneSym(sane_read, "sane_read");
+    ok = ok && resolveSaneSym(sane_cancel, "sane_cancel");
+    ok = ok && resolveSaneSym(sane_strstatus, "sane_strstatus");
+    //sane_get_select_fd is optional in some SANE builds
+    resolveSaneSym(sane_get_select_fd, "sane_get_select_fd");
+
+    if (!ok)
+    {
+        Debug(QS("SANE: failed to resolve required symbols \u2014 SANE backend disabled"));
+        dlclose(g_sane_lib_handle);
+        g_sane_lib_handle = nullptr;
+        sane_init = nullptr;
+        sane_exit = nullptr;
+        sane_get_devices = nullptr;
+        sane_open = nullptr;
+        sane_close = nullptr;
+        sane_get_option_descriptor = nullptr;
+        sane_control_option = nullptr;
+        sane_get_parameters = nullptr;
+        sane_start = nullptr;
+        sane_read = nullptr;
+        sane_cancel = nullptr;
+        sane_strstatus = nullptr;
+        sane_get_select_fd = nullptr;
+        return false;
+    }
+
+    g_sane_lib_available = true;
+    Debug(QS("SANE: libsane.so.1 loaded successfully"));
+    return true;
+}
+
 static bool
 ensureSaneInitialized()
 {
     if (g_sane_initialized)
         return true;
+
+    //Load libsane.so.1 on first use via dlopen
+    if (!loadSaneLibrary())
+        return false;
 
     //Apply debug env just before sane_init() too
     //covers code paths that don't pass through enterSaneEnvIfNeeded()
@@ -1357,7 +1568,8 @@ private:
         //If supported by the backend, use sane_get_select_fd() to avoid blocking forever in sane_read()
         //This allows us to enforce the existing inactivity timeout even when the driver would otherwise block
         SANE_Int select_fd = -1;
-        const bool have_select_fd = (sane_get_select_fd(m_handle, &select_fd) == SANE_STATUS_GOOD) && (select_fd >= 0);
+        const bool have_select_fd = sane_get_select_fd
+            && (sane_get_select_fd(m_handle, &select_fd) == SANE_STATUS_GOOD) && (select_fd >= 0);
 
         auto makeReadTimeoutError = [inactivity_timeout_ms](QString *out)
         {
