@@ -187,6 +187,15 @@ static bool g_sane_debug_env_applied = false;
 static QByteArray g_sane_saved_sane_debug_dll;
 
 static QByteArray
+appImageDir()
+{
+    QByteArray dir = qgetenv("APPDIR");
+    if (dir.isEmpty())
+        dir = qgetenv("QSCAN_APPDIR");
+    return dir;
+}
+
+static QByteArray
 joinListForLog(const QList<QByteArray> &parts)
 {
     QByteArray out;
@@ -225,9 +234,7 @@ sanitizeLdLibraryPathForSane(const QByteArray &ld_library_path,
 
     //When running from AppImage, prefer host libs/backends
     //keep user/host LD_LIBRARY_PATH entries that backends may rely on
-    QByteArray appdir = qgetenv("APPDIR");
-    if (appdir.isEmpty())
-        appdir = qgetenv("QSCAN_APPDIR");
+    QByteArray appdir = appImageDir();
     if (appdir.isEmpty())
     {
         appdir_available_out = false;
@@ -1191,6 +1198,12 @@ private:
                         bool is_adf = lower.contains("automatic document feeder") || lower.contains("document feeder") || lower.contains("adf") || lower.contains("feeder");
                         bool is_duplex = lower.contains("duplex");
 
+                        //Bare "Duplex" source (without ADF/feeder qualifier) implies ADF
+                        //Duplex scanning requires a document feeder; seen on HP hpaio backends
+                        //that expose ["Flatbed", "ADF", "Duplex"] instead of "ADF Duplex"
+                        if (is_duplex && !is_adf && !is_flatbed)
+                            is_adf = true;
+
                         if (is_flatbed)
                         {
                             //Prefer canonical names when possible
@@ -2013,7 +2026,7 @@ static int
 enumerateDevicesViaHelper(QList<ScanDeviceInfo> &devices)
 {
     //Locate helper binary next to main binary inside AppImage
-    const QByteArray appdir = qgetenv("APPDIR");
+    const QByteArray appdir = appImageDir();
     if (appdir.isEmpty())
         return -1;
 
@@ -2119,7 +2132,7 @@ enumerateDevices_SANE(QList<ScanDeviceInfo> &devices)
     //In AppImage mode, use helper process for clean SANE backend loading
     //The helper runs without AppImage lib paths so host SANE backends find
     //their matching host OpenSSL/JPEG/TIFF instead of bundled versions
-    if (!qgetenv("APPDIR").isEmpty())
+    if (!appImageDir().isEmpty())
     {
         int hr = enumerateDevicesViaHelper(devices);
         if (hr == 1)
@@ -2206,8 +2219,8 @@ enumerateDevices_SANE(QList<ScanDeviceInfo> &devices)
     //that failure mode from "no hardware present"
     if (count == 0)
     {
-        const QString appdir = QString::fromLocal8Bit(qgetenv("APPDIR"));
-        if (!appdir.isEmpty())
+        const QByteArray appdir_raw = appImageDir();
+        if (!appdir_raw.isEmpty())
         {
             Debug(QS("SANE enumeration: 0 devices in AppImage mode, running backend dlopen probe"));
 
