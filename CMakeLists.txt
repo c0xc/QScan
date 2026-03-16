@@ -304,5 +304,14 @@ if(QSCAN_ENABLE_QPDF AND QPDF_FOUND)
     target_link_directories(qscan PRIVATE ${QPDF_LIBRARY_DIRS})
 endif()
 
+# SANE isolation helper (AppImage mode)
+# Small C binary that runs SANE in a separate process with clean LD_LIBRARY_PATH,
+# avoiding the lib-conflict class where host SANE backends fail against bundled libs.
+add_executable(qscan-sane-helper src/scan_sane_helper.cpp)
+set_target_properties(qscan-sane-helper PROPERTIES
+    AUTOMOC OFF AUTOUIC OFF AUTORCC OFF
+)
+target_link_libraries(qscan-sane-helper ${CMAKE_DL_LIBS})
+
 # Installation
-install(TARGETS qscan DESTINATION bin)
+install(TARGETS qscan qscan-sane-helper DESTINATION bin)

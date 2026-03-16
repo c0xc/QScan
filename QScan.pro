@@ -44,7 +44,6 @@ SOURCES += \
     src/scan_scanner_backend_sane.cpp \
     src/scan_document_size.cpp \
     src/scan_webcam_source.cpp \
-    src/scan_mobile_source.cpp \
     src/scan_scan_manager.cpp \
     src/scan_escl_compatibility_detector.cpp \
     src/document_scanned_page.cpp \
@@ -72,7 +71,6 @@ HEADERS += \
     inc/scan/webcam_source.hpp \
     inc/scan/scan_manager.hpp \
     inc/scan/escl_compatibility_detector.hpp \
-    inc/scan/mobile_source.hpp \
     inc/document/scannedpage.hpp \
     inc/document/document.hpp \
     inc/document/documentexporter.hpp \
@@ -86,6 +84,11 @@ HEADERS += \
     inc/gui/scancontrolpanel.hpp
 
 RESOURCES += resources/qscan_icons.qrc
+
+contains(DEFINES, QSCAN_ENABLE_MOBILE_SOURCE=1) {
+    SOURCES += src/scan_mobile_source.cpp
+    HEADERS += inc/scan/mobile_source.hpp
+}
 
 
 # Installation

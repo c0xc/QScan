@@ -95,6 +95,22 @@ run_tests_for_distro() {
         distrobox create --name "$container_name" --image "$distro"
     fi
 
+    # Install minimal desktop baseline packages
+    # The AppImage excludes GL/EGL libs (host GPU driver coupling) and expects a desktop
+    # environment. Minimal container images lack these, so we install the bare minimum.
+    # Fedora: sudo dnf install mesa-libGL mesa-libEGL libglvnd-glx libglvnd-opengl libXrandr
+    # Debian/Ubuntu: sudo apt-get install libegl1 libgl1 libglx0 libxrandr2
+    echo "Installing desktop baseline dependencies..."
+    distrobox enter "$container_name" -- bash -lc "
+set -e
+if command -v dnf &>/dev/null; then
+    sudo dnf install -y -q mesa-libGL mesa-libEGL libglvnd-glx libglvnd-opengl libXrandr
+elif command -v apt-get &>/dev/null; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libegl1 libgl1 libglx0 libxrandr2
+fi
+"
+
     # Copy AppImage into the container FS so we avoid noexec/permission issues on host mounts
     echo "Preparing AppImage inside container..."
     distrobox enter "$container_name" -- bash -lc "

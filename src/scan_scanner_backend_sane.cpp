@@ -32,6 +32,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QImage>
+#include <QProcess>
 
 #include "core/classlogger.hpp"
 #include "scan/scan_device_info.hpp"
@@ -42,10 +43,10 @@
 //At runtime, libsane.so.1 is loaded via dlopen and all function calls go through resolved
 //pointers. If libsane is absent, the app starts normally — camera/eSCL/import/export work.
 //
-//Future improvement: move SANE calls into a separate helper process to fully isolate the
-//loader environment and eliminate the AppImage lib-conflict class where host SANE backends
-//fail to load due to bundled OpenSSL/JPEG/TIFF (see enterSaneEnvIfNeeded for the current
-//in-process workaround).
+//In AppImage mode, SANE enumeration runs through a helper process (qscan-sane-helper) with
+//sanitized LD_LIBRARY_PATH so host SANE backends load against their own host libs instead
+//of AppImage-bundled OpenSSL/JPEG/TIFF. Scanning still uses in-process dlopen with the
+//LD_LIBRARY_PATH workaround (enterSaneEnvIfNeeded).
 
 typedef int SANE_Bool;
 typedef int SANE_Int;
@@ -2004,11 +2005,130 @@ convertSaneDevicesToList(const SANE_Device **device_list, QList<ScanDeviceInfo> 
     return true;
 }
 
+//Enumerate SANE devices via helper process (AppImage mode)
+//The helper runs with sanitized LD_LIBRARY_PATH so host SANE backends load
+//against their matching host libs instead of AppImage-bundled copies.
+//Returns: 1=success, 0=failed, -1=helper not available (fall back to in-process)
+static int
+enumerateDevicesViaHelper(QList<ScanDeviceInfo> &devices)
+{
+    //Locate helper binary next to main binary inside AppImage
+    const QByteArray appdir = qgetenv("APPDIR");
+    if (appdir.isEmpty())
+        return -1;
+
+    const QString helper_path = QString::fromLocal8Bit(appdir) + QStringLiteral("/usr/bin/qscan-sane-helper");
+    if (!QFileInfo::exists(helper_path))
+    {
+        Debug(QS("SANE helper not found at <%s>", CSTR(helper_path)));
+        return -1;
+    }
+
+    //Build sanitized environment: strip AppImage lib paths from LD_LIBRARY_PATH
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QByteArray orig_ld = qgetenv("LD_LIBRARY_PATH");
+    QByteArray sanitized;
+    QList<QByteArray> removed;
+    bool appdir_available = false;
+    sanitizeLdLibraryPathForSane(orig_ld, sanitized, removed, appdir_available);
+
+    if (!removed.isEmpty())
+    {
+        Debug(QS("SANE helper: stripped %d AppImage path(s) from LD_LIBRARY_PATH", (int)removed.size()));
+        if (sanitized.isEmpty())
+            env.remove(QStringLiteral("LD_LIBRARY_PATH"));
+        else
+            env.insert(QStringLiteral("LD_LIBRARY_PATH"), QString::fromLocal8Bit(sanitized));
+    }
+
+    //Launch helper
+    QProcess proc;
+    proc.setProcessEnvironment(env);
+    proc.start(helper_path, {QStringLiteral("enumerate")});
+
+    if (!proc.waitForFinished(30000))
+    {
+        Debug(QS("SANE helper timed out after 30s"));
+        proc.kill();
+        proc.waitForFinished(3000);
+        return 0;
+    }
+
+    //Log stderr from helper (diagnostics)
+    const QByteArray helper_stderr = proc.readAllStandardError().trimmed();
+    if (!helper_stderr.isEmpty())
+        Debug(QS("SANE helper stderr: %s", helper_stderr.constData()));
+
+    const int exitCode = proc.exitCode();
+    Debug(QS("SANE helper: exit code %d", exitCode));
+
+    if (exitCode != 0)
+    {
+        switch (exitCode)
+        {
+            case 10:
+                Debug(QS("SANE helper: libsane.so.1 not found on host"));
+                break;
+            case 11:
+                Debug(QS("SANE helper: sane_init() failed"));
+                break;
+            case 12:
+                Debug(QS("SANE helper: sane_get_devices() failed"));
+                break;
+        }
+        return 0;
+    }
+
+    //Parse device list from stdout (tab-separated: name, vendor, model, type)
+    const QByteArray output = proc.readAllStandardOutput();
+    const QList<QByteArray> lines = output.split('\n');
+
+    for (const QByteArray &line : lines)
+    {
+        if (line.trimmed().isEmpty())
+            continue;
+
+        const QList<QByteArray> fields = line.split('\t');
+        if (fields.size() < 4)
+            continue;
+
+        const QString name = QString::fromLocal8Bit(fields[0]);
+        const QString vendor = QString::fromLocal8Bit(fields[1]);
+        const QString model = QString::fromLocal8Bit(fields[2]);
+
+        QString desc = model;
+        if (!vendor.isEmpty())
+            desc = vendor + QStringLiteral(" ") + model;
+
+        Debug(QS("SANE helper device: name=<%s> vendor=<%s> model=<%s>",
+                 CSTR(name), CSTR(vendor), CSTR(model)));
+
+        devices.append(ScanDeviceInfo(name, desc, ScanDeviceType::SCANNER));
+    }
+
+    Debug(QS("SANE helper: %d device(s) enumerated", devices.size()));
+    return 1;
+}
+
 bool
 enumerateDevices_SANE(QList<ScanDeviceInfo> &devices)
 {
     //Reset output container
     devices.clear();
+
+    //In AppImage mode, use helper process for clean SANE backend loading
+    //The helper runs without AppImage lib paths so host SANE backends find
+    //their matching host OpenSSL/JPEG/TIFF instead of bundled versions
+    if (!qgetenv("APPDIR").isEmpty())
+    {
+        int hr = enumerateDevicesViaHelper(devices);
+        if (hr == 1)
+            return true;
+        if (hr == 0)
+            return false;
+        //hr == -1: helper not available, fall through to in-process path
+        Debug(QS("SANE helper not available, falling back to in-process enumeration"));
+    }
 
     //Log basic SANE env context
     const QByteArray sane_config_dir = qgetenv("SANE_CONFIG_DIR");

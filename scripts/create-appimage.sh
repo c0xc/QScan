@@ -89,6 +89,16 @@ chmod +x "$BINARY" "$APP_BINARY" 2>/dev/null || chmod +x "$APP_BINARY"
 command cp -f "$APP_BINARY" "$ANALYZE_BINARY"
 chmod +x "$ANALYZE_BINARY"
 
+# Copy SANE isolation helper (runs SANE in clean LD_LIBRARY_PATH)
+HELPER_BINARY="$BUILD_DIR/qscan-sane-helper"
+if [ -f "$HELPER_BINARY" ]; then
+    command cp -f "$HELPER_BINARY" "$APPDIR/usr/bin/"
+    chmod +x "$APPDIR/usr/bin/qscan-sane-helper"
+    echo "SANE helper bundled: $APPDIR/usr/bin/qscan-sane-helper"
+else
+    echo "Warning: SANE helper not found at $HELPER_BINARY (SANE will use in-process fallback)"
+fi
+
 # Return 0 with a reason string when a library should stay host-side
 skip_reason_for_lib() {
     local libname=$1
