@@ -21,6 +21,7 @@
 #ifndef SCAN_MOBILE_SOURCE_HPP
 #define SCAN_MOBILE_SOURCE_HPP
 
+#include <QDateTime>
 #include <QTimer>
 
 #include "scan/scan_source.hpp"
@@ -31,6 +32,27 @@ class MobileSource : public ScanSource
     Q_OBJECT
 
 public:
+
+    struct SessionInfo
+    {
+        QString session_id;
+        QString session_token;
+        QString mobile_join_url;
+        QString qr_payload;
+        QDateTime expires_at;
+        bool mobile_connected;
+
+        SessionInfo()
+            : mobile_connected(false)
+        {
+        }
+
+        bool
+        isValid() const
+        {
+            return !session_id.trimmed().isEmpty() && !session_token.trimmed().isEmpty();
+        }
+    };
 
     static QList<ScanDeviceInfo>
     enumerateDevices();
@@ -74,12 +96,42 @@ public:
     bool
     isPreviewActive() const override;
 
+    QString
+    backendUrl() const;
+
+    QString
+    clientUuid() const;
+
+    SessionInfo
+    sessionInfo() const;
+
+    bool
+    hasActiveSession() const;
+
+    void
+    setSessionInfo(const SessionInfo &session_info);
+
+    void
+    clearSessionInfo();
+
+    bool
+    isHeartbeatActive() const;
+
 private slots:
 
     void
-    onPreviewTimer();
+    onHeartbeatTimer();
 
 private:
+
+    void
+    ensureClientUuid();
+
+    void
+    updateHeartbeatState();
+
+    static SessionInfo s_shared_session_info;
+    static QString s_shared_client_uuid;
 
     QString m_device_identifier;
     QString m_device_description;
@@ -87,13 +139,11 @@ private:
     bool m_is_scanning;
     bool m_is_initialized;
     bool m_live_preview_active;
+    bool m_heartbeat_active;
 
-    //Preview timer (unused until implemented)
-    QTimer *m_preview_timer;
+    QTimer *m_heartbeat_timer;
 
-    //Backend session state (implementation TBD)
     QString m_backend_url;
-    QString m_session_id;
 
 };
 

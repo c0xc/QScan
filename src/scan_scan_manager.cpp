@@ -21,7 +21,9 @@
 #include "scan/scan_manager.hpp"
 #include "scan/scanner_source.hpp"
 #include "scan/webcam_source.hpp"
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
 #include "scan/mobile_source.hpp"
+#endif
 #include "scan/escl_probe.hpp"
 #include "scan/escl_compatibility_detector.hpp"
 #include "scan/escl_url.hpp"
@@ -86,6 +88,26 @@ ScanManager::initialize()
     Debug(QS("Enumerating camera devices..."));
     enumerateCameras();
 
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    //Enumerate virtual mobile source entry
+    {
+        QList<ScanDeviceInfo> mobile_devices = MobileSource::enumerateDevices();
+        QSet<QString> seen;
+        foreach (const ScanDeviceInfo &dev, m_devices)
+            seen.insert(dev.name);
+
+        foreach (const ScanDeviceInfo &dev, mobile_devices)
+        {
+            if (seen.contains(dev.name))
+                continue;
+            m_devices.append(dev);
+            seen.insert(dev.name);
+        }
+
+        Debug(QS("Mobile enumeration returned %lld device(s)", static_cast<long long>(mobile_devices.count())));
+    }
+#endif
+
     Debug(QS("Initialization complete, total %lld device(s) found", static_cast<long long>(m_devices.count())));
     return true; //always succeed - even if no devices found
 }
@@ -135,8 +157,13 @@ ScanManager::createScanSource(const QString &device_name, QObject *parent)
             return new WebcamSource(info.name, info.description, parent);
 
         case ScanDeviceType::MOBILE:
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
             Debug(QS("Creating mobile device for <%s>", CSTR(info.name)));
             return new MobileSource(info.name, info.description, parent);
+#else
+            Debug(QS("Mobile source requested for <%s>, but mobile backend is disabled at build time", CSTR(info.name)));
+            return 0;
+#endif
 
         default:
             Debug(QS("Unknown device type %d for device <%s>", (int)info.type, CSTR(info.name)));

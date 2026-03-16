@@ -20,6 +20,12 @@
 
 #include "scan/mobile_source.hpp"
 #include "core/classlogger.hpp"
+#include "core/profilesettings.hpp"
+
+#include <QUuid>
+
+MobileSource::SessionInfo MobileSource::s_shared_session_info;
+QString MobileSource::s_shared_client_uuid;
 
 MobileSource::MobileSource(const QString &device_identifier,
                           const QString &device_description,
@@ -30,16 +36,18 @@ MobileSource::MobileSource(const QString &device_identifier,
               m_is_scanning(false),
               m_is_initialized(false),
               m_live_preview_active(false),
-              m_preview_timer(0),
-              m_backend_url(),
-              m_session_id()
+              m_heartbeat_active(false),
+              m_heartbeat_timer(new QTimer(this)),
+              m_backend_url(QStringLiteral("https://anyscan.c0xc.net"))
 {
-    //Mobile/phone input is not implemented yet
-    //Keep capabilities conservative so UI/logic doesn't assume support
-    m_capabilities.preview_mode = PreviewMode::None;
+    //Mobile camera streams live preview like webcam, no hardware feed/settings
+    m_capabilities.preview_mode = PreviewMode::LiveStream;
     m_capabilities.supports_multi_page = false;
     m_capabilities.supports_auto_feed = false;
     m_capabilities.supports_scan_settings = false;
+
+    m_heartbeat_timer->setInterval(10000);
+    connect(m_heartbeat_timer, SIGNAL(timeout()), this, SLOT(onHeartbeatTimer()));
 }
 
 MobileSource::~MobileSource()
@@ -48,14 +56,18 @@ MobileSource::~MobileSource()
     {
         stopPreview();
     }
+
+    updateHeartbeatState();
 }
 
 QList<ScanDeviceInfo>
 MobileSource::enumerateDevices()
 {
-    //Not implemented yet
-    //Keep enumeration empty so nothing user-visible is exposed prematurely
-    return QList<ScanDeviceInfo>();
+    QList<ScanDeviceInfo> devices;
+    devices.append(ScanDeviceInfo(QStringLiteral("mobile:anyscan"),
+                                  QObject::tr("AnyScan Mobile (QR)"),
+                                  ScanDeviceType::MOBILE));
+    return devices;
 }
 
 ScanCapabilities
@@ -85,10 +97,12 @@ MobileSource::initialize()
         return true;
     }
 
+    ensureClientUuid();
+
     Debug(QS("Initializing mobile device <%s>...", CSTR(m_device_identifier)));
-    
-    //In a real implementation, this would initialize the mobile camera
+
     m_is_initialized = true;
+    updateHeartbeatState();
     return true;
 }
 
@@ -97,8 +111,14 @@ MobileSource::startScan(const ScanParameters &params)
 {
     Q_UNUSED(params)
 
-    //Mobile/phone scanning is not available until the backend/API is implemented
-    emit scanError(tr("Phone input is not available."));
+    if (!hasActiveSession())
+    {
+        emit scanError(tr("Phone input is not connected. Open the session QR link first."));
+        return false;
+    }
+
+    //Transport and capture flow are intentionally deferred to the API implementation phase
+    emit scanError(tr("Phone input backend is not implemented yet."));
     return false;
 }
 
@@ -123,24 +143,126 @@ MobileSource::isOpen() const
 bool
 MobileSource::startPreview()
 {
-    emit scanError(tr("Phone preview is not available."));
-    return false;
+    if (!initialize())
+        return false;
+
+    if (m_live_preview_active)
+        return true;
+
+    if (!hasActiveSession())
+    {
+        emit scanError(tr("Phone preview requires an active mobile session."));
+        return false;
+    }
+
+    m_live_preview_active = true;
+    updateHeartbeatState();
+    return true;
 }
 
 void
 MobileSource::stopPreview()
 {
-    //No-op while unimplemented
+    m_live_preview_active = false;
+    updateHeartbeatState();
 }
 
 bool
 MobileSource::isPreviewActive() const
 {
-    return false;
+    return m_live_preview_active;
 }
 
 void
-MobileSource::onPreviewTimer()
+MobileSource::onHeartbeatTimer()
 {
-    //Unused while unimplemented
+    if (!m_is_initialized || !hasActiveSession())
+        return;
+
+    //Heartbeat wiring is isolated to the mobile backend and will call the server API here
+    Debug(QS("Mobile heartbeat pending implementation for session <%s>", CSTR(s_shared_session_info.session_id)));
+}
+
+QString
+MobileSource::backendUrl() const
+{
+    return m_backend_url;
+}
+
+QString
+MobileSource::clientUuid() const
+{
+    return s_shared_client_uuid;
+}
+
+MobileSource::SessionInfo
+MobileSource::sessionInfo() const
+{
+    return s_shared_session_info;
+}
+
+bool
+MobileSource::hasActiveSession() const
+{
+    return s_shared_session_info.isValid();
+}
+
+void
+MobileSource::setSessionInfo(const SessionInfo &session_info)
+{
+    s_shared_session_info = session_info;
+    updateHeartbeatState();
+}
+
+void
+MobileSource::clearSessionInfo()
+{
+    s_shared_session_info = SessionInfo();
+    updateHeartbeatState();
+}
+
+bool
+MobileSource::isHeartbeatActive() const
+{
+    return m_heartbeat_active;
+}
+
+void
+MobileSource::ensureClientUuid()
+{
+    if (!s_shared_client_uuid.trimmed().isEmpty())
+        return;
+
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    QString client_uuid = settings ? settings->variant("mobile.client_uuid").toString().trimmed() : QString();
+
+    if (client_uuid.isEmpty())
+    {
+        client_uuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        if (settings)
+        {
+            settings->setVariant("mobile.client_uuid", client_uuid);
+            settings->save();
+        }
+    }
+
+    s_shared_client_uuid = client_uuid;
+}
+
+void
+MobileSource::updateHeartbeatState()
+{
+    const bool should_run = m_is_initialized && hasActiveSession() && (m_live_preview_active || m_is_scanning);
+
+    if (should_run)
+    {
+        if (!m_heartbeat_timer->isActive())
+            m_heartbeat_timer->start();
+        m_heartbeat_active = true;
+        return;
+    }
+
+    if (m_heartbeat_timer->isActive())
+        m_heartbeat_timer->stop();
+    m_heartbeat_active = false;
 }
