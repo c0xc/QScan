@@ -801,15 +801,13 @@ public:
             }
 
             if (read_termination == ReadNeedsCancelCleanup || read_termination == ReadEndedWithoutEof)
-                sane_cancel(m_handle);
-
-            if (read_termination == ReadEndedWithoutEof)
             {
-                //Some backends deliver a complete frame but never report EOF.
-                //Treat that as a successful page, but still cancel afterwards to
-                //return the device to an idle state for the next sane_start().
-                //Observed with the HP M476.
-                page_info.backend_details.insert(QStringLiteral("sane.read_termination"), QStringLiteral("expected-bytes-no-eof"));
+                //Cancel resets the SANE pipeline so the next sane_start() works
+                //ReadEndedWithoutEof means the EOF drain in readImage() also failed,
+                //so the backend is stuck in reading state and needs explicit cleanup
+                sane_cancel(m_handle);
+                if (read_termination == ReadEndedWithoutEof)
+                    page_info.backend_details.insert(QStringLiteral("sane.read_termination"), QStringLiteral("expected-bytes-no-eof"));
             }
             else if (read_termination == ReadEndedAtEof)
             {
@@ -1661,10 +1659,42 @@ private:
 
                 if (expected_bytes > 0 && (qint64)buffer.size() >= expected_bytes)
                 {
-                    Debug(QS("SANE read: reached expected bytes without EOF: got=%lld expected=%lld; forcing page end",
+                    Debug(QS("SANE read: reached expected bytes without EOF: got=%lld expected=%lld",
                              (long long)buffer.size(), (long long)expected_bytes));
-                    if (termination_out)
-                        *termination_out = ReadEndedWithoutEof;
+
+                    //Try to drain the pending EOF from the backend
+                    //Some drivers (HP hpaio) deliver all frame bytes but defer
+                    //the EOF status to the next sane_read(). Without this drain
+                    //the SANE state machine stays in "reading" and the next
+                    //sane_start() for duplex/ADF fails with IO error.
+                    bool got_eof = false;
+                    for (int drain = 0; drain < 8; ++drain)
+                    {
+                        char drain_buf[4096];
+                        SANE_Int drain_len = 0;
+                        SANE_Status ds = sane_read(m_handle, (SANE_Byte*)drain_buf, sizeof(drain_buf), &drain_len);
+                        if (ds == SANE_STATUS_EOF)
+                        {
+                            got_eof = true;
+                            break;
+                        }
+                        if (ds != SANE_STATUS_GOOD || drain_len <= 0)
+                            break;
+                        //Backend sent extra bytes beyond expected; absorb but don't grow image
+                    }
+
+                    if (got_eof)
+                    {
+                        Debug(QS("SANE read: drained EOF after expected bytes"));
+                        if (termination_out)
+                            *termination_out = ReadEndedAtEof;
+                    }
+                    else
+                    {
+                        Debug(QS("SANE read: no EOF after drain; forcing page end"));
+                        if (termination_out)
+                            *termination_out = ReadEndedWithoutEof;
+                    }
                     break;
                 }
             }
