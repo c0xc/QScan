@@ -30,6 +30,7 @@
 #include <QUrl>
 
 class QEvent;
+class QDropEvent;
 
 #include "document/document.hpp"
 
@@ -126,11 +127,20 @@ private:
     void
     renumberListItems();
 
+    void
+    reorderPage(int from, int to);
+
+    int
+    insertionRowForPosition(const QPoint &pos) const;
+
     QIcon
     decoratedThumbnailIcon(const ScannedPage &page) const;
 
     bool
     tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos);
+
+    bool
+    tryHandleInternalPageDrop(QDropEvent *drop);
 
 };
 

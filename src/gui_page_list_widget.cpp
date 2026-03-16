@@ -20,6 +20,7 @@
 
 #include <QAbstractItemModel>
 #include <QAction>
+#include <QContextMenuEvent>
 #include <QDropEvent>
 #include <QEvent>
 #include <QFileInfo>
@@ -42,6 +43,7 @@ PageListWidget::PageListWidget(Document *doc, QWidget *parent)
 {
     setupUi();
 
+    m_list->installEventFilter(this);
     m_list->viewport()->installEventFilter(this);
 
     //Connect document signals
@@ -61,8 +63,19 @@ PageListWidget::PageListWidget(Document *doc, QWidget *parent)
 bool
 PageListWidget::eventFilter(QObject *obj, QEvent *event)
 {
-    if (obj != m_list->viewport())
+    if (obj != m_list && obj != m_list->viewport())
         return QWidget::eventFilter(obj, event);
+
+    if (event->type() == QEvent::ContextMenu)
+    {
+        QContextMenuEvent *context_event = static_cast<QContextMenuEvent*>(event);
+        const QPoint viewport_pos = (obj == m_list)
+            ? m_list->viewport()->mapFrom(m_list, context_event->pos())
+            : context_event->pos();
+        onListContextMenuRequested(viewport_pos);
+        context_event->accept();
+        return true;
+    }
 
     if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove)
     {
@@ -79,13 +92,20 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     if (event->type() == QEvent::Drop)
     {
         QDropEvent *drop = static_cast<QDropEvent*>(event);
+        if (drop->source() == m_list && tryHandleInternalPageDrop(drop))
+        {
+            drop->acceptProposedAction();
+            return true;
+        }
+
         if (!drop->mimeData() || !drop->mimeData()->hasUrls())
             return QWidget::eventFilter(obj, event);
 
+        QPoint pos;
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
-        const QPoint pos = drop->position().toPoint();
+        pos = drop->position().toPoint();
 #else
-        const QPoint pos = drop->pos();
+        pos = drop->pos();
 #endif
 
         const bool handled = tryImportDroppedPdfs(drop->mimeData()->urls(), pos);
@@ -95,6 +115,36 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     }
 
     return QWidget::eventFilter(obj, event);
+}
+
+bool
+PageListWidget::tryHandleInternalPageDrop(QDropEvent *drop)
+{
+    if (!m_document)
+        return false;
+
+    QPoint pos;
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
+    pos = drop->position().toPoint();
+#else
+    pos = drop->pos();
+#endif
+
+    const int from = selectedPageIndex();
+    if (from < 0 || from >= m_document->pageCount())
+        return false;
+
+    const int insert_row = insertionRowForPosition(pos);
+    int to = insert_row;
+    if (insert_row > from)
+        to -= 1;
+
+    to = qBound(0, to, m_document->pageCount() - 1);
+    if (to == from)
+        return true;
+
+    reorderPage(from, to);
+    return true;
 }
 
 bool
@@ -329,16 +379,15 @@ PageListWidget::setupUi()
     m_list->setDragEnabled(true);
     m_list->setAcceptDrops(true);
     m_list->setDropIndicatorShown(true);
-    m_list->setDragDropMode(QAbstractItemView::InternalMove);
+    m_list->setDragDropMode(QAbstractItemView::DragDrop);
     m_list->setDefaultDropAction(Qt::MoveAction);
-    m_list->viewport()->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_list->setDragDropOverwriteMode(false);
+    m_list->setContextMenuPolicy(Qt::DefaultContextMenu);
+    m_list->viewport()->setContextMenuPolicy(Qt::DefaultContextMenu);
     layout->addWidget(m_list);
 
     connect(m_list, SIGNAL(itemSelectionChanged()),
             this, SLOT(onItemSelectionChanged()));
-
-    connect(m_list->viewport(), SIGNAL(customContextMenuRequested(const QPoint&)),
-            this, SLOT(onListContextMenuRequested(const QPoint&)));
 
     connect(m_list->model(), SIGNAL(rowsMoved(QModelIndex,int,int,QModelIndex,int)),
             this, SLOT(onListRowsMoved(QModelIndex,int,int,QModelIndex,int)));
@@ -396,21 +445,7 @@ PageListWidget::onListContextMenuRequested(const QPoint &pos)
     if (to == from)
         return;
 
-    QListWidgetItem *taken = m_list->takeItem(from);
-    if (!taken)
-        return;
-
-    m_ignore_list_rows_moved = true;
-    m_list->insertItem(to, taken);
-    m_list->setCurrentRow(to);
-    m_ignore_list_rows_moved = false;
-
-    m_ignore_document_reorder = true;
-    m_document->movePage(from, to);
-    m_ignore_document_reorder = false;
-
-    renumberListItems();
-    emit pageSelected(to);
+    reorderPage(from, to);
 }
 
 void
@@ -437,15 +472,7 @@ const QModelIndex &destinationParent, int destinationRow)
     if (from == to)
         return;
 
-    m_ignore_document_reorder = true;
-    m_document->movePage(from, to);
-    m_ignore_document_reorder = false;
-
-    renumberListItems();
-
-    const int selected = selectedPageIndex();
-    if (selected >= 0)
-        emit pageSelected(selected);
+    reorderPage(from, to);
 }
 
 void
@@ -463,7 +490,10 @@ PageListWidget::updateThumbnail(int index)
         m_list->insertItem(index, item);
     }
 
-    item->setFlags(item->flags() | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
+    Qt::ItemFlags flags = item->flags();
+    flags |= Qt::ItemIsDragEnabled;
+    flags &= ~Qt::ItemIsDropEnabled;
+    item->setFlags(flags);
 
     item->setIcon(decoratedThumbnailIcon(page));
     item->setText(tr("Page %1").arg(index + 1));
@@ -509,4 +539,40 @@ PageListWidget::renumberListItems()
         if (item)
             item->setText(tr("Page %1").arg(i + 1));
     }
+}
+
+void
+PageListWidget::reorderPage(int from, int to)
+{
+    if (!m_document)
+        return;
+
+    if (from < 0 || from >= m_document->pageCount())
+        return;
+
+    if (to < 0 || to >= m_document->pageCount() || to == from)
+        return;
+
+    m_ignore_document_reorder = true;
+    m_document->movePage(from, to);
+    m_ignore_document_reorder = false;
+
+    refresh();
+    selectPageIndex(to);
+    emit pageSelected(to);
+}
+
+int
+PageListWidget::insertionRowForPosition(const QPoint &pos) const
+{
+    QListWidgetItem *item = m_list->itemAt(pos);
+    if (!item)
+        return m_list->count();
+
+    const int row = m_list->row(item);
+    const QRect rect = m_list->visualItemRect(item);
+    if (pos.y() < rect.center().y())
+        return row;
+
+    return row + 1;
 }

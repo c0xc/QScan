@@ -565,11 +565,15 @@ MainWindow::updateActionButtons()
 {
     const bool scanning = m_scan_source && m_scan_source->isScanning();
     const bool preview_active = m_scan_source && m_scan_source->isPreviewActive();
+    const bool live_preview_source = m_scan_source && m_scan_source->capabilities().hasLivePreview();
     const bool buttons_locked = m_job_request_pending || scanning;
     const bool adf_selected = m_control_panel && m_control_panel->getScanParameters().use_adf;
 
+    //Allow scan while live-stream preview is active so Scan can pull a still capture
+    const bool scan_blocked_by_preview = preview_active && !live_preview_source;
+
     if (m_act_scan)
-        m_act_scan->setEnabled(!buttons_locked && !preview_active);
+        m_act_scan->setEnabled(!buttons_locked && !scan_blocked_by_preview);
 
     if (m_act_preview)
         m_act_preview->setEnabled(!buttons_locked && !adf_selected);
@@ -1319,7 +1323,18 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
 void
 MainWindow::onScanComplete()
 {
-    statusBar()->showMessage(tr("Scan complete"), 3000);
+    if (!m_scan_session_has_received_page)
+    {
+        //ADF empty or no document on flatbed — no pages were delivered
+        statusBar()->showMessage(tr("No pages scanned (document feeder empty?)"), 5000);
+
+        if (m_scan_session_precreated_blank_index >= 0)
+            removePendingBlankPage(m_scan_session_precreated_blank_index);
+    }
+    else
+    {
+        statusBar()->showMessage(tr("Scan complete"), 3000);
+    }
 
     m_scan_session_precreated_blank_index = -1;
     m_scan_session_has_received_page = false;
