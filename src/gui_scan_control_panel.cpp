@@ -88,6 +88,9 @@ ScanControlPanel::onAdfToggled(bool enabled)
     m_duplex_checkbox->setEnabled(enabled && m_capabilities.supports_duplex);
     if (!enabled)
         m_duplex_checkbox->setChecked(false);
+
+    //Skip blank is only useful with ADF
+    m_skip_blank_checkbox->setVisible(enabled && m_capabilities.supports_auto_feed);
 }
 
 void
@@ -164,6 +167,24 @@ ScanControlPanel::getScanParameters() const
     //Duplex (only effective when ADF is enabled)
     params.use_duplex = m_duplex_checkbox->isChecked() && params.use_adf;
 
+    //Blank page skipping (only effective when ADF is enabled)
+    params.skip_blank_pages = m_skip_blank_checkbox->isChecked() && params.use_adf;
+
+    //Configurable threshold: env var overrides profile setting
+    double threshold = 0.5;
+    ProfileSettings *cfg = ProfileSettings::useDefaultProfile();
+    if (cfg)
+        threshold = cfg->variant("blank_page.threshold_percent", 0.5).toDouble();
+    const QByteArray env_val = qgetenv("QSCAN_BLANK_THRESHOLD_PERCENT");
+    if (!env_val.isEmpty())
+    {
+        bool ok = false;
+        const double env_threshold = env_val.toDouble(&ok);
+        if (ok && env_threshold >= 0.0 && env_threshold <= 100.0)
+            threshold = env_threshold;
+    }
+    params.blank_threshold_percent = threshold;
+
     //Page size
     //Auto-detect is represented by QSizeF(0,0)
     const QSizeF selected_area = m_page_size_combo->currentData().toSizeF();
@@ -208,6 +229,8 @@ ScanControlPanel::setScanParameters(const ScanParameters &params)
         m_duplex_checkbox->setChecked(params.use_duplex && m_adf_checkbox->isChecked());
     else
         m_duplex_checkbox->setChecked(false);
+
+    m_skip_blank_checkbox->setChecked(params.skip_blank_pages && m_adf_checkbox->isChecked());
 
     const QSizeF selected_page_size = params.auto_page_size ? QSizeF() : params.scan_area;
     for (int i = 0; i < m_page_size_combo->count(); ++i)
@@ -390,6 +413,12 @@ ScanControlPanel::setupUi()
     m_duplex_checkbox->setVisible(false); //hidden until capabilities set
     m_duplex_checkbox->setEnabled(false);
     form_layout->addRow("", m_duplex_checkbox);
+
+    //Skip blank pages checkbox
+    m_skip_blank_checkbox = new QCheckBox(tr("Skip blank pages"));
+    m_skip_blank_checkbox->setVisible(false);
+    m_skip_blank_checkbox->setToolTip(tr("Automatically discard blank pages (useful for duplex ADF)"));
+    form_layout->addRow("", m_skip_blank_checkbox);
 
     scan_layout->addLayout(form_layout);
 

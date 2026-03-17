@@ -192,6 +192,7 @@ set(SOURCES
     
     # Processing - always available (Qt-only)
     src/processing_scan_crop_detector.cpp
+    src/processing_blank_page_detector.cpp
     src/processing_page_renderer.cpp
     src/processing_camera_crop_detector.cpp
     
@@ -219,6 +220,7 @@ set(SOURCES
     src/gui_page_list_widget.cpp
     src/gui_scanner_selector.cpp
     src/gui_scan_control_panel.cpp
+    src/gui_startup_splash.cpp
 
     resources/qscan_icons.qrc
 )

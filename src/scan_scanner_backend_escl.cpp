@@ -38,6 +38,7 @@
 #include "scan/scanner_backend.hpp"
 #include "core/classlogger.hpp"
 #include "core/profilesettings.hpp"
+#include "processing/blank_page_detector.hpp"
 
 namespace
 {
@@ -339,6 +340,15 @@ public:
             }
 
             got_any = true;
+
+            //Blank page detection for ADF/duplex
+            if (params.skip_blank_pages && isBlankPage(img, params.blank_threshold_percent))
+            {
+                Debug(QS("Skipping blank page %d", page));
+                page++;
+                continue;
+            }
+
             qscan::ScanPageInfo page_info;
             page_info.backend_kind = QStringLiteral("eSCL");
             page_info.backend_details.insert(QStringLiteral("escl.page_number"), page);

@@ -53,7 +53,8 @@ SOURCES += \
     src/gui_mainwindow.cpp \
     src/gui_scan_preview_widget.cpp \
     src/gui_page_list_widget.cpp \
-    src/gui_scan_control_panel.cpp
+    src/gui_scan_control_panel.cpp \
+    src/gui_startup_splash.cpp
 
 # Header files
 HEADERS += \
@@ -81,7 +82,8 @@ HEADERS += \
     inc/gui/mainwindow.hpp \
     inc/gui/scanpreviewwidget.hpp \
     inc/gui/pagelistwidget.hpp \
-    inc/gui/scancontrolpanel.hpp
+    inc/gui/scancontrolpanel.hpp \
+    inc/gui/startup_splash.hpp
 
 RESOURCES += resources/qscan_icons.qrc
 

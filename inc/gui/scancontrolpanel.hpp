@@ -136,6 +136,7 @@ private:
     QComboBox *m_resolution_combo;
     QCheckBox *m_adf_checkbox;
     QCheckBox *m_duplex_checkbox;
+    QCheckBox *m_skip_blank_checkbox;
     QComboBox *m_color_mode_combo;
     QPushButton *m_advanced_button;
 

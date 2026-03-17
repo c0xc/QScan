@@ -20,12 +20,13 @@
 
 #include "main.hpp"
 
-#include <QTextStream>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QStyle>
+#include <QTextStream>
 
 #include "core/runtime_selfcheck.hpp"
+#include "gui/startup_splash.hpp"
 
 namespace
 {
@@ -154,7 +155,11 @@ main(int argc, char *argv[])
 
     qRegisterMetaType<qscan::ScanPageInfo>("qscan::ScanPageInfo");
 
+    StartupSplash splash;
+    splash.show();
+
     //Initialize scan manager
+    splash.setMessage(QObject::tr("Initializing scanner backends..."));
     ScanManager scan_manager;
     //Runtime self-check may show Camera failed to initialize
     QObject::connect(&scan_manager, &ScanManager::enumerationWarning, [](const QString &backend, const QString &msg)
@@ -163,8 +168,11 @@ main(int argc, char *argv[])
             QString("%1 module error").arg(backend), //TODO
             msg);
     });
+
+    splash.setMessage(QObject::tr("Enumerating available devices..."));
     if (!scan_manager.initialize())
     {
+        splash.hide();
         return 1;
     }
 
@@ -173,10 +181,16 @@ main(int argc, char *argv[])
 
     //Show scanner selection dialog
     ScannerSelector selector(&scan_manager);
+    splash.syncWithSelectorScreen(&selector);
+    splash.fadeOver(&selector);
+
     if (selector.exec() != QDialog::Accepted)
     {
+        splash.hide();
         return 0;  //User cancelled
     }
+
+    splash.finishFade();
 
     //Create scan source
     QString device_name = selector.selectedDeviceName();

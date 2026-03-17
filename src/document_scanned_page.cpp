@@ -23,6 +23,7 @@
 #include <QTransform>
 
 #include "document/scannedpage.hpp"
+#include "processing/blank_page_detector.hpp"
 #include "processing/page_renderer.hpp"
 
 ScannedPage::ScannedPage()
@@ -606,4 +607,10 @@ QString
 ScannedPage::effectiveColorMode() const
 {
     return m_effective_color_mode;
+}
+
+bool
+ScannedPage::isBlank(double threshold_percent, int brightness_cutoff) const
+{
+    return isBlankPage(rawImage(), threshold_percent, brightness_cutoff);
 }

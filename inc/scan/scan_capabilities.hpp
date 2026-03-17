@@ -79,6 +79,8 @@ struct ScanParameters
     bool use_adf;
     bool use_duplex;
     bool auto_page_size;
+    bool skip_blank_pages;
+    double blank_threshold_percent;
     int brightness;
     int contrast;
 
@@ -89,6 +91,8 @@ struct ScanParameters
         , use_adf(false)
         , use_duplex(false)
         , auto_page_size(false)
+        , skip_blank_pages(false)
+        , blank_threshold_percent(0.5)
         , brightness(0)
         , contrast(0)
     {

@@ -324,6 +324,10 @@ public:
     QString
     effectiveColorMode() const;
 
+    //Convenience wrapper: delegates to isBlankPage() from blank_page_detector.hpp
+    bool
+    isBlank(double threshold_percent = 0.5, int brightness_cutoff = 240) const;
+
 private:
 
     QImage m_image;

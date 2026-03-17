@@ -35,6 +35,7 @@
 #include <QProcess>
 
 #include "core/classlogger.hpp"
+#include "processing/blank_page_detector.hpp"
 #include "scan/scan_device_info.hpp"
 #include "scan/scanner_backend.hpp"
 
@@ -848,6 +849,14 @@ public:
             {
                 error_out = read_error.isEmpty() ? QStringLiteral("Failed to read image data") : read_error;
                 return false;
+            }
+
+            //Blank page detection for ADF/duplex
+            if (params.skip_blank_pages && isBlankPage(image, params.blank_threshold_percent))
+            {
+                Debug(QS("Skipping blank page %d", page_number));
+                page_number++;
+                continue;
             }
 
             if (!on_page(image, page_number, page_info))
