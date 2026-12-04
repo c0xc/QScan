@@ -22,6 +22,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QCursor>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFont>
 #include <QGuiApplication>
@@ -37,6 +38,7 @@
 #include <QSize>
 #include <QTimer>
 #include <QWidget>
+#include <QWindow>
 
 #include "gui/startup_splash.hpp"
 
@@ -88,8 +90,16 @@ StartupSplash::buildSplashPixmap()
         const QSize target_size(290, 290);
         const QPixmap scaled = mascot.scaled(target_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         const QPoint top_left(56, 68);
-        painter.drawPixmap(top_left + QPoint(10, 12), scaled);
-        painter.fillRect(QRect(top_left + QPoint(10, 12), scaled.size()), QColor(0, 0, 0, 20));
+        //Shadow keeps the mascot's alpha shape, so nothing shows in its
+        //transparent parts
+        QPixmap shadow(scaled.size());
+        shadow.fill(Qt::transparent);
+        QPainter shadow_painter(&shadow);
+        shadow_painter.drawPixmap(0, 0, scaled);
+        shadow_painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        shadow_painter.fillRect(shadow.rect(), QColor(0, 0, 0, 20));
+        shadow_painter.end();
+        painter.drawPixmap(top_left + QPoint(10, 12), shadow);
         painter.drawPixmap(top_left, scaled);
     }
 
@@ -138,6 +148,22 @@ StartupSplash::show()
     m_splash.show();
     //Synchronous paint flush even without event loop running
     m_splash.repaint();
+    //"When the window is not exposed, it is shown by the application but it
+    //is still not showing in the windowing system, so the application should
+    //minimize animations and other graphical activities."
+    //https://doc.qt.io/qt-6/qwindow.html#isExposed
+    //
+    //Qt5 documents the same call with the same wording:
+    //https://doc.qt.io/qt-5/qwindow.html#isExposed
+    //Platforms without exposure notifications report the same value as visible().
+    //Bounded, so a compositor that never exposes cannot hold up startup.
+    const int expose_wait_ms = 250;
+    QWindow *window = m_splash.windowHandle();
+    QElapsedTimer expose_timer;
+    expose_timer.start();
+    while (window && !window->isExposed() && expose_timer.elapsed() < expose_wait_ms)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    //Minimum-visible time starts once the splash is on screen, not when asked
     m_visible_timer.start();
     QCoreApplication::processEvents();
 }

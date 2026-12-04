@@ -28,6 +28,10 @@
 #include "core/runtime_selfcheck.hpp"
 #include "gui/startup_splash.hpp"
 
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+#include "scan/mobile_source.hpp"
+#endif
+
 namespace
 {
 
@@ -37,12 +41,18 @@ struct CliArgs
     bool self_check;
     bool self_check_full;
     bool self_check_json;
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    bool mobile_self_test;
+#endif
 
     CliArgs()
         : show_help(false),
           self_check(false),
           self_check_full(false),
-          self_check_json(false)
+          self_check_json(false) //TODO ?
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+          , mobile_self_test(false) //TODO optional
+#endif
     {
     }
 };
@@ -81,6 +91,14 @@ parseCliArgs(int argc, char *argv[])
             args.self_check_json = true;
             continue;
         }
+
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+        if (current == QStringLiteral("--mobile-self-test") || current == QStringLiteral("--mobile-test"))
+        {
+            args.mobile_self_test = true;
+            continue;
+        }
+#endif
     }
 
     return args;
@@ -96,6 +114,9 @@ printCliHelp()
     out << "  qscan --self-check           Run quick runtime diagnostics\n";
     out << "  qscan --self-check-full      Run extended runtime diagnostics\n";
     out << "  qscan --self-check --json    Emit machine-readable JSON output\n";
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    out << "  qscan --mobile-self-test     Run mobile backend auth/session check (no GUI)\n";
+#endif
 }
 
 } //namespace
@@ -153,6 +174,14 @@ main(int argc, char *argv[])
         return qscan::runtimeSelfCheckExitCode(result);
     }
 
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    if (cli_args.mobile_self_test)
+    {
+        QTextStream out(stdout);
+        return runMobileSelfTest(out);
+    }
+#endif
+
     qRegisterMetaType<qscan::ScanPageInfo>("qscan::ScanPageInfo");
 
     StartupSplash splash;
@@ -168,6 +197,11 @@ main(int argc, char *argv[])
             QString("%1 module error").arg(backend), //TODO
             msg);
     });
+
+    //Direct connection: setMessage() repaints, so the splash stays current
+    //while initialize() blocks the event loop
+    QObject::connect(&scan_manager, &ScanManager::enumerationProgress,
+                     [&splash](const QString &step) { splash.setMessage(step); });
 
     splash.setMessage(QObject::tr("Enumerating available devices..."));
     if (!scan_manager.initialize())

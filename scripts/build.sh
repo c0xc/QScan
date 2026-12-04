@@ -3,7 +3,8 @@
 # Variant: Full-featured build (GStreamer ON, QPDF ON, OpenCV ON)
 # Output directory: build/full/
 #
-# Usage: ./scripts/build.sh [--rebuild-container] [--no-gst]
+# Usage: ./scripts/build.sh [--cleanup] [--rebuild-container] [--no-gst]
+#   --cleanup: Remove build directory before building (fixes stale I/O errors)
 #   --rebuild-container: Force rebuild of the container image
 #   --no-gst: Compile default QCamera backend instead of GStreamer backend
 
@@ -26,10 +27,21 @@ CMAKE_FLAGS=(
     -DQSCAN_ENABLE_TIFF=ON
 )
 
+# Opt-in mobile source (only for use with online service)
+if [ "${QSCAN_MOBILE:-0}" = "1" ] || [ -f ".enable-mobile-source" ]; then
+    CMAKE_FLAGS+=(-DQSCAN_ENABLE_MOBILE_SOURCE=ON)
+    echo "Mobile source: ENABLED"
+fi
+
 # Parse command line arguments
 REBUILD_CONTAINER=false
+CLEANUP=false
 for arg in "$@"; do
     case $arg in
+        --cleanup)
+            CLEANUP=true
+            shift
+            ;;
         --rebuild-container)
             REBUILD_CONTAINER=true
             shift
@@ -127,6 +139,12 @@ echo "Building QScan in container: $BUILD_IMAGE"
 PROJECT_DIR=$(pwd)
 BUILD_DIR="$PROJECT_DIR/build/full"
 
+# Clean build directory on host side if requested
+if [ "$CLEANUP" = true ]; then
+    echo "Cleaning build directory: $BUILD_DIR"
+    rm -rvf "$BUILD_DIR"
+fi
+
 # Create build directory
 mkdir -p "$BUILD_DIR"
 
@@ -136,7 +154,6 @@ mkdir -p "$BUILD_DIR"
     -w /workspace \
     "$BUILD_IMAGE" \
     bash -c "
-        rm -rf build/full && \
         mkdir -p build/full && \
         cd build/full && \
         cmake ../.. ${CMAKE_FLAGS[*]} && \

@@ -155,6 +155,10 @@ option(QSCAN_ENABLE_OPENCV "Enable OpenCV for advanced image processing" OFF)
 option(QSCAN_ENABLE_MOBILE_SOURCE "Enable AnyScan mobile source backend" OFF)
 if(QSCAN_ENABLE_MOBILE_SOURCE)
     add_compile_definitions(QSCAN_ENABLE_MOBILE_SOURCE=1)
+    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS WebSockets)
+    # Ed25519 identity uses libcrypto: Qt has no signing API. Only the mobile
+    # build needs this, so the default build gains no new dependency.
+    find_package(OpenSSL REQUIRED)
     message(STATUS "Mobile source enabled: AnyScan phone capture backend")
 else()
     message(STATUS "Mobile source disabled")
@@ -250,7 +254,9 @@ set(HEADERS_WITH_MOC
 
 if(QSCAN_ENABLE_MOBILE_SOURCE)
     list(APPEND SOURCES src/scan_mobile_source.cpp)
+    list(APPEND SOURCES src/gui_mobile_window_ui.cpp)
     list(APPEND HEADERS_WITH_MOC inc/scan/mobile_source.hpp)
+    list(APPEND HEADERS_WITH_MOC inc/gui/mobile_window_ui.hpp)
 endif()
 
 # Create executable
@@ -304,6 +310,12 @@ endif()
 if(QSCAN_ENABLE_QPDF AND QPDF_FOUND)
     target_link_libraries(qscan ${QPDF_LIBRARIES})
     target_link_directories(qscan PRIVATE ${QPDF_LIBRARY_DIRS})
+endif()
+
+# Link QtWebSockets and libcrypto for mobile source
+if(QSCAN_ENABLE_MOBILE_SOURCE)
+    target_link_libraries(qscan Qt${QT_VERSION_MAJOR}::WebSockets)
+    target_link_libraries(qscan OpenSSL::Crypto)
 endif()
 
 # SANE isolation helper (AppImage mode)

@@ -82,13 +82,16 @@ ScanManager::initialize()
 
     //Enumerate scanners
     Debug(QS("Enumerating scanner devices..."));
+    emit enumerationProgress(tr("Looking for scanners..."));
     enumerateScanners();
 
     //Enumerate cameras
     Debug(QS("Enumerating camera devices..."));
+    emit enumerationProgress(tr("Looking for cameras..."));
     enumerateCameras();
 
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    emit enumerationProgress(tr("Checking mobile source..."));
     //Enumerate virtual mobile source entry
     {
         QList<ScanDeviceInfo> mobile_devices = MobileSource::enumerateDevices();

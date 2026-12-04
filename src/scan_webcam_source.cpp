@@ -287,6 +287,7 @@ WebcamSource::startPreview()
         return false;
 
     m_live_preview_active = true;
+    emit previewStateChanged(true);
     m_preview_timer->start();
     return true;
 }
@@ -300,6 +301,7 @@ WebcamSource::stopPreview()
     Debug(QS("Stopping live preview stream"));
     m_preview_timer->stop();
     m_live_preview_active = false;
+    emit previewStateChanged(false);
 
     if (m_backend)
         m_backend->stopPreview();

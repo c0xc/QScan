@@ -45,6 +45,7 @@
 #include "gui/scancontrolpanel.hpp"
 
 class QTimer;
+class MobileSessionWidget;
 
 /**
  * Main scanning window.
@@ -121,6 +122,9 @@ private slots:
     onPreviewFrameReady(const QImage &image);
 
     void
+    onPreviewStateChanged(bool active);
+
+    void
     onPreviewClicked();
 
     void
@@ -157,6 +161,7 @@ private:
     QLabel *m_page_status_label;
     QLabel *m_size_status_label;
     QLabel *m_branding_label;
+    MobileSessionWidget *m_session_widget;
     
     //State
     ScanControlPanel::CropMode m_crop_mode;

@@ -87,11 +87,6 @@ HEADERS += \
 
 RESOURCES += resources/qscan_icons.qrc
 
-contains(DEFINES, QSCAN_ENABLE_MOBILE_SOURCE=1) {
-    SOURCES += src/scan_mobile_source.cpp
-    HEADERS += inc/scan/mobile_source.hpp
-}
-
 
 # Installation
 target.path = /usr/local/bin

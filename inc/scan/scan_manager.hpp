@@ -60,6 +60,11 @@ signals:
     void
     enumerationWarning(const QString &backend, const QString &msg);
 
+    //Splash text for the step about to run; emitted before each probe because
+    //initialize() blocks the event loop while the backend answers
+    void
+    enumerationProgress(const QString &step);
+
 private:
 
     QList<ScanDeviceInfo> m_devices;

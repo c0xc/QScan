@@ -20,6 +20,12 @@ CMAKE_FLAGS=(
     -DQSCAN_ENABLE_TIFF=OFF
 )
 
+#TODO: share this mobile switch with build.sh.
+if [ "${QSCAN_MOBILE:-0}" = "1" ] || [ -f ".enable-mobile-source" ]; then
+    CMAKE_FLAGS+=(-DQSCAN_ENABLE_MOBILE_SOURCE=ON)
+    echo "Mobile source: ENABLED"
+fi
+
 REBUILD_CONTAINER=false
 ENABLE_TIFF=false
 

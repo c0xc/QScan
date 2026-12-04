@@ -39,6 +39,11 @@
 #include "scan/document_size.hpp"
 #include "processing/page_renderer.hpp"
 
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+#include "gui/mobile_window_ui.hpp"
+#include "scan/mobile_source.hpp"
+#endif
+
 namespace
 {
 
@@ -184,6 +189,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_scanner_status_label(0),
             m_page_status_label(0),
             m_size_status_label(0),
+            m_session_widget(0),
             m_crop_mode(ScanControlPanel::CropOff),
             m_current_page_index(-1),
             m_auto_crop_tuning_level(0),
@@ -254,6 +260,8 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
                 this, SLOT(onProgressChanged(int)));
         connect(m_scan_source, SIGNAL(previewFrameReady(const QImage&)),
                 this, SLOT(onPreviewFrameReady(const QImage&)));
+        connect(m_scan_source, SIGNAL(previewStateChanged(bool)),
+                this, SLOT(onPreviewStateChanged(bool)));
     }
 }
 
@@ -324,6 +332,18 @@ MainWindow::setupUi()
         this, SLOT(onAdfModeChanged(bool)));
     connect(m_control_panel, SIGNAL(imageAdjustmentsChanged()),
         this, SLOT(onImageAdjustmentsChanged()));
+
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    m_session_widget = MobileSessionWidget::create(m_scan_source, right_panel);
+    if (m_session_widget)
+    {
+        right_layout->addWidget(m_session_widget, 0);
+        connect(m_session_widget, &MobileSessionWidget::stateChanged, this, [this]()
+        {
+            updateStatusBar();
+        });
+    }
+#endif
 
     m_branding_label = new QLabel(tr("QScan"), right_panel);
     QFont branding_font = m_branding_label->font();
@@ -414,6 +434,10 @@ MainWindow::updateStatusBar()
     {
         if (m_scan_source && m_scan_source->isScanning())
             m_scanner_status_label->setText(tr("\u231b Scanning..."));
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+        else if (m_session_widget && !m_session_widget->statusText().trimmed().isEmpty())
+            m_scanner_status_label->setText(m_session_widget->statusText());
+#endif
         else
             m_scanner_status_label->setText(tr("Ready"));
     }
@@ -571,12 +595,17 @@ MainWindow::updateActionButtons()
 
     //Allow scan while live-stream preview is active so Scan can pull a still capture
     const bool scan_blocked_by_preview = preview_active && !live_preview_source;
+    bool mobile_blocked = false;
+
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    mobile_blocked = m_session_widget && !m_session_widget->readyToScan();
+#endif
 
     if (m_act_scan)
-        m_act_scan->setEnabled(!buttons_locked && !scan_blocked_by_preview);
+        m_act_scan->setEnabled(!buttons_locked && !scan_blocked_by_preview && !mobile_blocked);
 
     if (m_act_preview)
-        m_act_preview->setEnabled(!buttons_locked && !adf_selected);
+        m_act_preview->setEnabled(!buttons_locked && !adf_selected && !mobile_blocked);
 }
 
 void
@@ -634,10 +663,19 @@ MainWindow::onPreviewToggled(bool checked)
     setJobRequestPending(false);
 
     //Update action state
-    if (m_scan_source->capabilities().hasLivePreview())
+    if (m_scan_source->capabilities().hasLivePreview() && m_scan_source->isPreviewActive())
         setPreviewActionStreaming();
     else
         setPreviewActionPending();
+}
+
+void
+MainWindow::onPreviewStateChanged(bool active)
+{
+    if (active)
+        setPreviewActionStreaming();
+    else
+        setPreviewActionIdle();
 }
 
 void
@@ -1035,6 +1073,8 @@ MainWindow::onScanClicked()
     else
         statusBar()->showMessage(tr("Scanning..."));
 
+    //Cleared again by scanStarted or scanError, so the buttons stay locked
+    //while the request is on the wire
     setJobRequestPending(true);
     const bool scan_started = m_scan_source->startScan(params);
     if (!scan_started)
@@ -1057,8 +1097,6 @@ MainWindow::onScanClicked()
         updateStatusBar();
         return;
     }
-
-    setJobRequestPending(false);
 }
 
 void
@@ -1341,7 +1379,6 @@ MainWindow::onScanComplete()
     m_scan_session_params_valid = false;
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
-    setPreviewActionIdle();
 
     updateStatusBar();
 }
@@ -1359,7 +1396,6 @@ MainWindow::onScanCanceled()
     m_scan_session_params_valid = false;
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
-    setPreviewActionIdle();
 
     updateStatusBar();
 }
@@ -1367,6 +1403,9 @@ MainWindow::onScanCanceled()
 void
 MainWindow::onScanError(const QString &error)
 {
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    if (!qobject_cast<MobileSource *>(m_scan_source))
+#endif
     QMessageBox::critical(this, tr("Scan Error"), error);
     statusBar()->showMessage(tr("Scan failed"), 3000);
 
@@ -1380,7 +1419,8 @@ MainWindow::onScanError(const QString &error)
     setJobRequestPending(false);
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
-    setPreviewActionIdle();
+    if (!m_scan_source || !m_scan_source->isPreviewActive())
+        setPreviewActionIdle();
 
     updateStatusBar();
 }

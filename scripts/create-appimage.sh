@@ -483,6 +483,52 @@ for qt_path in $QT_PLUGIN_PATHS; do
                 fi
             done
         fi
+
+        # Bundle Qt TLS backend plugin for HTTPS/TLS support (QNetworkAccessManager, etc.)
+        # OpenSSL deps (libssl/libcrypto) go to qscan-private/ — NOT the public usr/lib/ —
+        # to prevent host SANE backends from loading our bundled OpenSSL via LD_LIBRARY_PATH.
+        # The SANE sanitizer (QSCAN_SANE_SANITIZE_LD_LIBRARY_PATH) strips all AppImage
+        # usr/lib/* paths before sane_init(), so SANE never sees the private copies.
+        if [ -d "$qt_path/tls" ]; then
+            echo "    Bundling Qt TLS plugin..."
+            mkdir -p "$APPDIR/usr/plugins/tls"
+            cp "$qt_path/tls"/*.so "$APPDIR/usr/plugins/tls/" 2>/dev/null || true
+
+            mkdir -p "$APPDIR/usr/lib/qscan-private"
+            # Bundle libssl/libcrypto from ldd-visible deps
+            for tls_plugin in "$qt_path/tls"/*.so; do
+                if [ -f "$tls_plugin" ]; then
+                    ldd "$tls_plugin" 2>/dev/null | grep "=>" | awk '{print $3}' | while read -r dep; do
+                        if [ -n "$dep" ] && [ -f "$dep" ]; then
+                            depname=$(basename "$dep")
+                            case "$depname" in
+                                libssl.so*|libcrypto.so*)
+                                    if [ ! -f "$APPDIR/usr/lib/qscan-private/$depname" ]; then
+                                        echo "      Bundling TLS private dep: $depname"
+                                        cp "$dep" "$APPDIR/usr/lib/qscan-private/"
+                                    fi
+                                    ;;
+                            esac
+                        fi
+                    done
+                fi
+            done
+            # Qt's openssl backend dlopen()s libssl.so.1.1 at runtime (not in ldd output)
+            # Bundle it explicitly to ensure it is found alongside libcrypto in qscan-private
+            for ssl_candidate in /lib64/libssl.so.1.1 /usr/lib/x86_64-linux-gnu/libssl.so.1.1 /usr/lib64/libssl.so.1.1; do
+                if [ -f "$ssl_candidate" ]; then
+                    depname=$(basename "$ssl_candidate")
+                    if [ ! -f "$APPDIR/usr/lib/qscan-private/$depname" ]; then
+                        echo "      Bundling TLS private dep (dlopen): $depname"
+                        cp "$ssl_candidate" "$APPDIR/usr/lib/qscan-private/"
+                    fi
+                    break
+                fi
+            done
+        else
+            echo "    WARNING: No Qt TLS plugin directory found — HTTPS will not work!"
+        fi
+
         break
     fi
 done

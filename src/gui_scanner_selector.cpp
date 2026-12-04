@@ -115,6 +115,22 @@ cameraListIcon(QStyle *style)
         QStringLiteral(":/icons/icons/webcam.svg"));
 }
 
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+static QIcon
+mobileListIcon(QStyle *style)
+{
+    return iconFromThemeOrStyle(
+        {
+            QStringLiteral("phone"),
+            QStringLiteral("smartphone"),
+            QStringLiteral("phone-symbolic"),
+        },
+        style,
+        QStyle::SP_DriveNetIcon,
+        QString());
+}
+#endif
+
 static QIcon
 iconForDeviceListItem(const ScanDeviceInfo &dev, QStyle *style)
 {
@@ -122,6 +138,10 @@ iconForDeviceListItem(const ScanDeviceInfo &dev, QStyle *style)
         return cameraListIcon(style);
     if (dev.type == ScanDeviceType::SCANNER)
         return scannerListIcon(style);
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    if (dev.type == ScanDeviceType::MOBILE)
+        return mobileListIcon(style);
+#endif
     return iconFromThemeOrStyle({}, style, QStyle::SP_FileIcon, QString());
 }
 
@@ -192,6 +212,8 @@ void
 ScannerSelector::onDeviceSelectionChanged()
 {
     QListWidgetItem *item = m_device_list->currentItem();
+    m_btn_remove_source->setEnabled(isNetworkEsclItem(item));
+
     if (item && (item->flags() & Qt::ItemIsSelectable) && !item->data(Qt::UserRole).toString().isEmpty())
     {
         m_selected_device = item->data(Qt::UserRole).toString();
@@ -280,8 +302,13 @@ ScannerSelector::setupUi()
     source_row->addWidget(m_btn_add_source);
 
     m_btn_remove_source = new QPushButton(tr("Remove"));
+    m_btn_remove_source->setEnabled(false);
     connect(m_btn_remove_source, SIGNAL(clicked()), this, SLOT(onRemoveNetworkScannerClicked()));
     source_row->addWidget(m_btn_remove_source);
+
+    m_btn_refresh = new QPushButton(tr("Refresh"));
+    connect(m_btn_refresh, SIGNAL(clicked()), this, SLOT(onRefreshClicked()));
+    source_row->addWidget(m_btn_refresh);
 
     main_layout->addLayout(source_row);
 
@@ -423,6 +450,27 @@ ScannerSelector::populateDeviceList()
             m_device_list->addItem(item);
         }
     }
+
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    if (!other.isEmpty())
+    {
+        addHeaderItem(m_device_list, tr("Handheld"));
+        foreach (const ScanDeviceInfo &dev, other)
+        {
+            QListWidgetItem *item = new QListWidgetItem(dev.description);
+            item->setData(Qt::UserRole, dev.name);
+            item->setData(Qt::UserRole + 1, (int)dev.type);
+            item->setIcon(iconForDeviceListItem(dev, style()));
+            item->setToolTip(tr("Mobile phone camera via AnyScan server.\nA QR code will be shown after selecting this device."));
+
+            if (!dev.selectable)
+                item->setFlags(Qt::NoItemFlags);
+            else
+                any_selectable = true;
+            m_device_list->addItem(item);
+        }
+    }
+#endif
 
     if (m_device_list->count() == 0)
     {
@@ -646,6 +694,19 @@ ScannerSelector::onEsclCancelClicked()
 }
 
 void
+ScannerSelector::onRefreshClicked()
+{
+    if (!m_scan_manager)
+        return;
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    m_scan_manager->initialize();
+    populateDeviceList();
+    restoreLastSelection();
+    QApplication::restoreOverrideCursor();
+}
+
+void
 ScannerSelector::onRemoveNetworkScannerClicked()
 {
     QListWidgetItem *item = m_device_list->currentItem();
@@ -731,6 +792,12 @@ ScannerSelector::updateCapabilitiesDisplay()
     {
         info = tr("Camera device selected. Click OK to continue.");
     }
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    else if (type == ScanDeviceType::MOBILE)
+    {
+        info = tr("AnyScan mobile device. A QR code will be shown to pair your phone.");
+    }
+#endif
     else
     {
         info = tr("Device selected. Click OK to continue.");

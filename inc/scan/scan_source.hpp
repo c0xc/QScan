@@ -122,6 +122,10 @@ signals:
     void
     previewFrameReady(const QImage &image);
 
+    //Live stream started or stopped, emitted by the source that owns it
+    void
+    previewStateChanged(bool active);
+
 };
 
 #endif //SCAN_SCAN_SOURCE_HPP

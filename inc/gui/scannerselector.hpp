@@ -77,6 +77,7 @@ private:
     //Manual sources
     QToolButton *m_btn_add_source;
     QPushButton *m_btn_remove_source;
+    QPushButton *m_btn_refresh;
 
     //eSCL add panel (hidden until Add Source...)
     QWidget *m_escl_panel;
@@ -116,6 +117,9 @@ private slots:
 
     void
     onRemoveNetworkScannerClicked();
+
+    void
+    onRefreshClicked();
 
 };
 
