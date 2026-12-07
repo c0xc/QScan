@@ -302,6 +302,13 @@ private:
     static bool
     serviceReachable(int timeout_ms);
 
+    //toServiceUrl(raw, scheme) -> QString
+    //raw pinned to the service host under the given TLS scheme
+    //relative paths get the service origin prepended
+    //foreign hosts and unparseable input give an empty string
+    static QString
+    toServiceUrl(const QString &raw, const QString &scheme);
+
     enum SoapAuthMode
     {
         SoapAuthNone,
@@ -396,6 +403,11 @@ private:
 
     void
     clearFault();
+
+    //sanitizeServerText(text) -> QString
+    //Display form of server-supplied text: one line, length capped
+    static QString
+    sanitizeServerText(const QString &text);
 
     void
     setFault(const QString &code, const QString &message, int http_status = 0);

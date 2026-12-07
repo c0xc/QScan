@@ -1,5 +1,7 @@
 #include "core/settingsmanager.hpp" //TODO namespace / BaseSettings...
 
+#include <QSaveFile>
+
 void
 SettingsManager::setOrganizationName(const QString &organization)
 {
@@ -278,11 +280,16 @@ SettingsManager::save()
     QJsonObject j_obj = QJsonObject::fromVariantMap(*m_data);
     QJsonDocument j_doc = QJsonDocument(j_obj);
     //Open config file
-    QFile file(configFileInfo().filePath());
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    QSaveFile file(configFileInfo().filePath());
+    if (!file.open(QIODevice::WriteOnly)) return false;
     //Write to file
     QByteArray raw = j_doc.toJson(QJsonDocument::Indented);
     if (file.write(raw) == -1) return false;
+
+    //Atomic save
+    if (!file.commit()) return false;
+    //Owner-only
+    QFile::setPermissions(file.fileName(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 
     m_state["dirty"] = false;
     return true;

@@ -27,6 +27,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSysInfo>
 #include <QTcpSocket>
 #include <QUuid>
@@ -81,6 +82,41 @@ MobileSource::serviceReachable(int timeout_ms)
     QTcpSocket socket;
     socket.connectToHost(SERVICE_URL.host(), static_cast<quint16>(SERVICE_URL.port()));
     return socket.waitForConnected(timeout_ms);
+}
+
+QString
+MobileSource::toServiceUrl(const QString &raw, const QString &scheme)
+{
+    const QString host = SERVICE_URL.host();
+    QUrl url(raw.trimmed());
+
+    if (url.host().isEmpty() && url.scheme().isEmpty())
+    {
+        //Without a scheme Qt parses a leading "host/path" into the path
+        const QString path = url.path();
+        QString remainder;
+        if (path.compare(host, Qt::CaseInsensitive) == 0)
+            remainder = QStringLiteral("/");
+        else if (path.startsWith(host + QLatin1Char('/'), Qt::CaseInsensitive))
+            remainder = path.mid(host.size());
+        else if (path.startsWith(QLatin1Char('/')))
+            remainder = path;
+        else
+            return QString();
+
+        url.setScheme(scheme);
+        url.setHost(host);
+        url.setPath(remainder);
+    }
+
+    if (url.host().compare(host, Qt::CaseInsensitive) != 0)
+        return QString();
+
+    //The TLS scheme wins over a plain one on the same host
+    if (url.scheme() != scheme)
+        url.setScheme(scheme);
+
+    return url.toString();
 }
 
 void
@@ -348,7 +384,7 @@ MobileSource::soapCall(const QString &operation,
                 Debug(QS("SOAP <%s> failed: http=%d network=%d (%s) fault=<%s> %s",
                          CSTR(operation), result.http_status, static_cast<int>(result.network_error),
                          CSTR(result.network_error_string),
-                         CSTR(result.fault.code), CSTR(result.fault.reason)));
+                         CSTR(result.fault.code), CSTR(sanitizeServerText(result.fault.reason))));
 
             if (handler)
                 handler(result);
@@ -431,7 +467,10 @@ MobileSource::downloadScanImage(const QString &scan_id,
                                 const std::function<void(const QImage &)> &handler,
                                 int timeout_ms)
 {
-    if (scan_id.trimmed().isEmpty() || !hasActiveSession())
+    //scan_id shape from the server Scan model; foreign values never reach the URL path
+    static const QRegularExpression scan_id_shape(
+        QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
+    if (!scan_id_shape.match(scan_id).hasMatch() || !hasActiveSession())
     {
         handler(QImage());
         return;
@@ -481,18 +520,25 @@ MobileSource::clearFault()
     m_last_fault_message.clear();
 }
 
+QString
+MobileSource::sanitizeServerText(const QString &text)
+{
+    //Fault reasons carry raw server text; one line, bounded for dialogs and log lines
+    return text.simplified().left(300);
+}
+
 void
 MobileSource::setFault(const QString &code, const QString &message, int)
 {
     m_last_fault_code = code.trimmed();
-    m_last_fault_message = message.trimmed();
+    m_last_fault_message = sanitizeServerText(message);
 }
 
 void
 MobileSource::applyFault(const SoapFaultInfo &fault)
 {
     m_last_fault_code = fault.code.trimmed();
-    m_last_fault_message = fault.reason.trimmed();
+    m_last_fault_message = sanitizeServerText(fault.reason);
 }
 
 void
@@ -983,7 +1029,7 @@ MobileSource::fetchAccountStatus(const std::function<void(bool)> &done)
                 m_account_info.scan_limit_remaining = soapInt(findSoapText(response.body, QStringLiteral("ScanLimitRemaining")), -1);
                 m_account_info.scans_today = soapInt(findSoapText(response.body, QStringLiteral("ScansToday")), 0);
                 m_account_info.scan_limit_daily = soapInt(findSoapText(response.body, QStringLiteral("ScanLimitDaily")), -1);
-                m_account_info.recharge_url = findSoapText(response.body, QStringLiteral("RechargeUrl"));
+                m_account_info.recharge_url = toServiceUrl(findSoapText(response.body, QStringLiteral("RechargeUrl")), QStringLiteral("https"));
                 saveAccountState();
                 emit accountStateChanged();
                 done(true);
@@ -1097,13 +1143,11 @@ MobileSource::connectWebSocket()
     if (!hasActiveSession() || m_websocket->state() != QAbstractSocket::UnconnectedState)
         return;
 
-    QString ws_url = m_session_info.websocket_url;
+    QString ws_url = toServiceUrl(m_session_info.websocket_url, QStringLiteral("wss"));
     if (ws_url.isEmpty())
     {
-        QUrl url = SERVICE_URL;
-        url.setScheme(QStringLiteral("wss"));
-        url.setPath(QStringLiteral("/ws/%1").arg(m_session_info.session_id));
-        ws_url = url.toString();
+        //Session endpoint on the service origin
+        ws_url = toServiceUrl(QStringLiteral("/ws/%1").arg(m_session_info.session_id), QStringLiteral("wss"));
     }
 
     m_websocket->open(QUrl(ws_url));
@@ -1728,14 +1772,16 @@ MobileSource::lastFaultMessage() const
 bool
 MobileSource::hasIdentityMismatchFault() const
 {
+    //Server reports identity mismatch through fault codes only
     return m_last_fault_code == QStringLiteral("CLIENT_KEY_MISMATCH")
-        || m_last_fault_code == QStringLiteral("DEVICE_KEY_MISMATCH")
-        || m_last_fault_message.compare(QStringLiteral("Desktop identity mismatch"), Qt::CaseInsensitive) == 0;
+        || m_last_fault_code == QStringLiteral("DEVICE_KEY_MISMATCH");
 }
 
 bool
 MobileSource::hasLinkedAccountRequirementFault() const
 {
+    //AUTH_FAILED covers every auth fault server-side; the reason text is the
+    //only discriminator until the server gives this condition its own code
     return m_last_fault_code == QStringLiteral("AUTH_FAILED")
         && m_last_fault_message.compare(QStringLiteral("Access token required"), Qt::CaseInsensitive) == 0;
 }
