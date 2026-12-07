@@ -250,7 +250,9 @@ PageListWidget::tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos)
 void
 PageListWidget::refresh()
 {
-    const int previous = selectedPageIndex();
+    const int previous_current = selectedPageIndex();
+    const QList<int> previous_selection = selectedPageIndices();
+
     QSignalBlocker blocker(m_list);
     m_list->clear();
 
@@ -265,10 +267,20 @@ PageListWidget::refresh()
     if (m_document->pageCount() <= 0)
         return;
 
-    if (previous >= 0 && previous < m_document->pageCount())
-        m_list->setCurrentRow(previous);
-    else
-        m_list->setCurrentRow(m_document->pageCount() - 1);
+    int current = previous_current;
+    if (current < 0 || current >= m_document->pageCount())
+        current = m_document->pageCount() - 1;
+    m_list->setCurrentRow(current);
+
+    //Keep the multi-selection across a refresh
+    for (int index : previous_selection)
+    {
+        if (index < 0 || index >= m_document->pageCount())
+            continue;
+        QListWidgetItem *item = m_list->item(index);
+        if (item)
+            item->setSelected(true);
+    }
 }
 
 int
@@ -307,6 +319,7 @@ PageListWidget::selectPageIndex(int index)
         return;
     }
 
+    m_list->clearSelection();
     m_list->setCurrentRow(index);
     QListWidgetItem *item = m_list->item(index);
     if (item)
