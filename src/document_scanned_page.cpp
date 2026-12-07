@@ -590,6 +590,17 @@ ScannedPage::effectiveResolutionDpi() const
     return m_effective_resolution_dpi;
 }
 
+QSizeF
+ScannedPage::physicalSizeMm(const QSize &pixel_size) const
+{
+    if (!hasEffectiveResolutionDpi() || pixel_size.isEmpty())
+        return QSizeF();
+
+    const qreal dpi = effectiveResolutionDpi();
+    return QSizeF(pixel_size.width() * 25.4 / dpi,
+                  pixel_size.height() * 25.4 / dpi);
+}
+
 void
 ScannedPage::setEffectiveColorMode(const QString &mode)
 {

@@ -315,6 +315,13 @@ public:
     int
     effectiveResolutionDpi() const;
 
+    //physicalSizeMm(pixel_size) -> mm
+    //Pixel dimensions at the backend-reported dpi
+    //e.g. QSize(2480,3508) at 300 dpi -> QSizeF(210.0,297.0)
+    //Empty when the backend reported no dpi
+    QSizeF
+    physicalSizeMm(const QSize &pixel_size) const;
+
     void
     setEffectiveColorMode(const QString &mode);
 

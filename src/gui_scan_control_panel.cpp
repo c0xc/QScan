@@ -40,15 +40,20 @@ clampAdjustmentValue(int value)
     return qBound(-1000, value, 1000);
 }
 
+//Identity of a page-size choice; empty name is the device-default entry
+constexpr int PageSizeNameRole = Qt::UserRole + 1;
+
 static QString
-adjustmentSettingsKey(const QString &device_name, const char *name)
+deviceSettingsKey(const QString &device_name, const char *group, const char *name)
 {
     if (device_name.trimmed().isEmpty())
         return QString();
 
     const QByteArray hash = QCryptographicHash::hash(device_name.toUtf8(), QCryptographicHash::Sha1).toHex();
-    return QStringLiteral("scanner_adjustments.%1.%2")
-        .arg(QString::fromLatin1(hash), QString::fromLatin1(name));
+    return QStringLiteral("%1.%2.%3")
+        .arg(QString::fromLatin1(group))
+        .arg(QString::fromLatin1(hash))
+        .arg(QString::fromLatin1(name));
 }
 
 } //namespace
@@ -144,6 +149,9 @@ ScanControlPanel::setCapabilities(const ScanCapabilities &caps)
         }
 
         setScanParameters(previous_params);
+
+        //Page size comes from the device's saved choice, not the previous combo
+        restorePageSizeSelection();
 
         //Duplex only makes sense with ADF
         onAdfToggled(m_adf_checkbox->isChecked());
@@ -373,8 +381,17 @@ ScanControlPanel::onAdvancedToggled()
 void
 ScanControlPanel::onPageSizeChanged(int index)
 {
-    //Not implemented
-    Q_UNUSED(index);
+    if (index < 0)
+        return;
+
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    const QString key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "page_size");
+    if (!settings || key.isEmpty())
+        return;
+
+    const QString selected_name = m_page_size_combo->itemData(index, PageSizeNameRole).toString();
+    settings->setVariant(key, selected_name);
+    settings->save();
 }
 
 void
@@ -678,6 +695,8 @@ ScanControlPanel::populatePageSizes()
     if (m_capabilities.supports_auto_page_size)
     {
         m_page_size_combo->addItem(tr("Auto-detect"), QSizeF(0, 0));
+        m_page_size_combo->setItemData(m_page_size_combo->count() - 1,
+                                       QString(), PageSizeNameRole);
     }
 
     //Populate manual sizes from the shared scan-domain catalog
@@ -690,10 +709,53 @@ ScanControlPanel::populatePageSizes()
             continue;
 
         m_page_size_combo->addItem(documentSizeDisplayText(preset.paper_name, preset.mm_size), preset.mm_size);
+        m_page_size_combo->setItemData(m_page_size_combo->count() - 1,
+                                       preset.paper_name, PageSizeNameRole);
     }
 
-    //Select A4 by default (or Auto if available)
-    m_page_size_combo->setCurrentIndex(0);
+    //Last saved choice for this device, else A4 from the shared catalog
+    restorePageSizeSelection();
+}
+
+void
+ScanControlPanel::restorePageSizeSelection()
+{
+    QString selected_name;
+    bool have_selected = false;
+
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    const QString key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "page_size");
+    if (settings && !key.isEmpty())
+    {
+        const QVariant saved = settings->variant(key);
+        if (saved.isValid())
+        {
+            selected_name = saved.toString();
+            have_selected = true;
+        }
+    }
+
+    int index = have_selected ? pageSizeIndex(selected_name) : -1;
+
+    if (index < 0)
+        index = pageSizeIndex(QStringLiteral("A4"));
+
+    if (index < 0)
+        index = 0;
+
+    m_page_size_combo->setCurrentIndex(index);
+}
+
+int
+ScanControlPanel::pageSizeIndex(const QString &paper_name) const
+{
+    for (int i = 0; i < m_page_size_combo->count(); ++i)
+    {
+        if (m_page_size_combo->itemData(i, PageSizeNameRole).toString() == paper_name)
+            return i;
+    }
+
+    return -1;
 }
 
 void
@@ -705,8 +767,8 @@ ScanControlPanel::loadAdjustmentSettings()
     ProfileSettings *settings = ProfileSettings::useDefaultProfile();
     if (settings)
     {
-        const QString brightness_key = adjustmentSettingsKey(m_settings_device_name, "brightness");
-        const QString contrast_key = adjustmentSettingsKey(m_settings_device_name, "contrast");
+        const QString brightness_key = deviceSettingsKey(m_settings_device_name, "scanner_adjustments", "brightness");
+        const QString contrast_key = deviceSettingsKey(m_settings_device_name, "scanner_adjustments", "contrast");
         if (!brightness_key.isEmpty())
             brightness = clampAdjustmentValue(settings->variant(brightness_key, 0).toInt());
         if (!contrast_key.isEmpty())
@@ -730,8 +792,8 @@ ScanControlPanel::saveAdjustmentSettings() const
     if (!settings)
         return;
 
-    const QString brightness_key = adjustmentSettingsKey(m_settings_device_name, "brightness");
-    const QString contrast_key = adjustmentSettingsKey(m_settings_device_name, "contrast");
+    const QString brightness_key = deviceSettingsKey(m_settings_device_name, "scanner_adjustments", "brightness");
+    const QString contrast_key = deviceSettingsKey(m_settings_device_name, "scanner_adjustments", "contrast");
     if (brightness_key.isEmpty() || contrast_key.isEmpty())
         return;
 

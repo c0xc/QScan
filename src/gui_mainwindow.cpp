@@ -36,7 +36,6 @@
 
 #include "gui/mainwindow.hpp"
 #include "core/profilesettings.hpp"
-#include "scan/document_size.hpp"
 #include "processing/page_renderer.hpp"
 
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
@@ -46,26 +45,6 @@
 
 namespace
 {
-
-static QString
-formatPx(const QSize &px)
-{
-    if (!px.isValid() || px.isEmpty())
-        return QString();
-
-    return QStringLiteral("%1×%2 px").arg(px.width()).arg(px.height());
-}
-
-static QString
-formatMmCompact(const QSizeF &mm)
-{
-    if (mm.isEmpty())
-        return QString();
-
-    return QStringLiteral("%1×%2 mm")
-        .arg(mm.width(), 0, 'f', 0)
-        .arg(mm.height(), 0, 'f', 0);
-}
 
 static QString
 defaultSavePath()
@@ -188,7 +167,6 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_status_bar(0),
             m_scanner_status_label(0),
             m_page_status_label(0),
-            m_size_status_label(0),
             m_session_widget(0),
             m_crop_mode(ScanControlPanel::CropOff),
             m_current_page_index(-1),
@@ -366,11 +344,9 @@ MainWindow::setupUi()
 
     m_scanner_status_label = new QLabel(tr("Ready"), this);
     m_page_status_label = new QLabel(tr("No pages"), this);
-    m_size_status_label = new QLabel(tr("Area: N/A"), this);
 
     m_status_bar->addWidget(m_scanner_status_label);
     m_status_bar->addPermanentWidget(m_page_status_label);
-    m_status_bar->addPermanentWidget(m_size_status_label, 1);
 
     //Page list stays visible; shrink-instead-of-hide is undecided
     //hidePageList();
@@ -1262,42 +1238,7 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     //    showPageList();
     //}
 
-    //Update size label: show configured area + reported doc size (if any) + received image pixels
-    if (m_size_status_label)
-    {
-        QStringList parts;
-
-        QString area = tr("N/A");
-        if (m_scan_source && m_scan_source->capabilities().supports_scan_settings)
-        {
-            const ScanParameters params = m_control_panel ? m_control_panel->getScanParameters() : ScanParameters();
-            if (params.auto_page_size)
-            {
-                area = tr("Auto");
-            }
-            else if (!params.scan_area.isEmpty())
-            {
-                const QString paper = documentSizePaperNameForMm(params.scan_area);
-                area = paper.isEmpty() ? formatMmCompact(params.scan_area) : paper;
-            }
-        }
-        parts << tr("Area: %1").arg(area);
-
-        if (page.hasReportedDocumentSize())
-        {
-            QString doc;
-            if (!page.reportedPaperName().isEmpty())
-                doc = tr("%1 (reported) %2").arg(page.reportedPaperName(), formatMmCompact(page.reportedDocumentSizeMm()));
-            else
-                doc = tr("%1 (reported)").arg(formatMmCompact(page.reportedDocumentSizeMm()));
-
-            parts << tr("Doc: %1").arg(doc);
-        }
-
-        parts << tr("Img: %1").arg(formatPx(image.size()));
-        m_size_status_label->setText(parts.join(tr(" · ")));
-    }
-
+    //TODO surface device-reported paper size when a backend reports one (Fujitsu)
     statusBar()->showMessage(tr("Page %1 scanned").arg(target_index + 1), 3000);
     updatePageStatusLabel();
 }

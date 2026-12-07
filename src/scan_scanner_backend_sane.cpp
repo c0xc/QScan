@@ -36,6 +36,7 @@
 
 #include "core/classlogger.hpp"
 #include "processing/blank_page_detector.hpp"
+#include "scan/document_size.hpp"
 #include "scan/scan_device_info.hpp"
 #include "scan/scanner_backend.hpp"
 
@@ -825,6 +826,8 @@ public:
                     page_info.has_effective_color_mode = true;
                     page_info.effective_color_mode = mode;
                     page_info.backend_details.insert(QStringLiteral("sane.mode"), mode);
+                    Debug(QS("SANE page: requested resolution=%d mode=<%s>; effective resolution=%d mode=<%s>",
+                             params.resolution, CSTR(params.color_mode), dpi, CSTR(mode)));
                 }
 
                 QString src;
@@ -1117,6 +1120,129 @@ private:
         return false;
     }
 
+    //setOptionString(name, value) -> set
+    //Writes an advertised string-list option, case-insensitive match
+    bool
+    setOptionString(const char *option_name, const QString &value)
+    {
+        int index = findOptionIndexByName(option_name);
+        if (index < 0)
+            return false;
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        if (!opt_desc)
+            return false;
+        if ((opt_desc->cap & SANE_CAP_SOFT_SELECT) == 0)
+            return false;
+        if (opt_desc->type != SANE_TYPE_STRING)
+            return false;
+        if (opt_desc->constraint_type != SANE_CONSTRAINT_STRING_LIST || !opt_desc->constraint.string_list)
+            return false;
+
+        const char *chosen = nullptr;
+        for (int i = 0; opt_desc->constraint.string_list[i]; ++i)
+        {
+            const QString listed = QString::fromLocal8Bit(opt_desc->constraint.string_list[i]);
+            if (listed.compare(value, Qt::CaseInsensitive) == 0)
+            {
+                chosen = opt_desc->constraint.string_list[i];
+                break;
+            }
+        }
+        if (!chosen)
+            return false;
+
+        QByteArray raw(chosen);
+        const int max_len = (int)opt_desc->size;
+        if (max_len <= 1)
+            return false;
+        if (raw.size() >= max_len)
+            raw.truncate(max_len - 1);
+
+        QByteArray buf(max_len, '\0');
+        memcpy(buf.data(), raw.constData(), raw.size());
+        buf[max_len - 1] = '\0';
+
+        const SANE_Status st = sane_control_option(m_handle, index, SANE_ACTION_SET_VALUE, buf.data(), 0);
+        if (st != SANE_STATUS_GOOD)
+            Debug(QS("SANE set <%s>=<%s> FAILED: %s", option_name, chosen, sane_strstatus(st)));
+        return st == SANE_STATUS_GOOD;
+    }
+
+    //scanAreaIsValid() -> valid
+    //True when the backend advertises no validity flag or reports the area valid
+    bool
+    scanAreaIsValid() const
+    {
+        int index = findOptionIndexByName("scan-area-is-valid");
+        if (index < 0)
+            return true;
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        if (!opt_desc || opt_desc->type != SANE_TYPE_BOOL)
+            return true;
+
+        SANE_Bool v = SANE_TRUE;
+        if (sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &v, 0) != SANE_STATUS_GOOD)
+            return true;
+        return v == SANE_TRUE;
+    }
+
+    //namedScanAreaFor(params) -> preset
+    //Backend preset name matching the request; empty for a custom area
+    QString
+    namedScanAreaFor(const ScanParameters &params) const
+    {
+        if (params.auto_page_size)
+            return QStringLiteral("Maximum");
+
+        const QString paper = documentSizePaperNameForMm(params.scan_area);
+        if (paper.isEmpty())
+            return QString();
+
+        if (paper == QLatin1String("A5"))
+        {
+            return params.scan_area.width() <= params.scan_area.height()
+                ? QStringLiteral("A5 Portrait")
+                : QStringLiteral("A5 Landscape");
+        }
+
+        return paper;
+    }
+
+    //Set an option to the maximum of its range, in the option's own unit
+    bool
+    setOptionToMax(const char *option_name)
+    {
+        int index = findOptionIndexByName(option_name);
+        if (index < 0)
+            return false;
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        if (!opt_desc)
+            return false;
+        if ((opt_desc->cap & SANE_CAP_SOFT_SELECT) == 0)
+            return false;
+        if (opt_desc->constraint_type != SANE_CONSTRAINT_RANGE || !opt_desc->constraint.range)
+            return false;
+
+        SANE_Status st = SANE_STATUS_INVAL;
+        if (opt_desc->type == SANE_TYPE_FIXED)
+        {
+            SANE_Fixed v = opt_desc->constraint.range->max;
+            st = sane_control_option(m_handle, index, SANE_ACTION_SET_VALUE, &v, 0);
+        }
+        else if (opt_desc->type == SANE_TYPE_INT)
+        {
+            SANE_Int v = (SANE_Int)opt_desc->constraint.range->max;
+            st = sane_control_option(m_handle, index, SANE_ACTION_SET_VALUE, &v, 0);
+        }
+
+        if (st != SANE_STATUS_GOOD)
+            Debug(QS("SANE set max <%s> FAILED: %s", option_name, sane_strstatus(st)));
+        return st == SANE_STATUS_GOOD;
+    }
+
     void
     queryCapabilities()
     {
@@ -1305,6 +1431,11 @@ private:
         if (!m_handle)
             return;
 
+        Debug(QS("SANE scan params: resolution=%d mode=<%s> area=%fx%f auto=%d",
+                 params.resolution, CSTR(params.color_mode),
+                 params.scan_area.width(), params.scan_area.height(),
+                 (int)params.auto_page_size));
+
         //Translate UI intent (ADF/duplex) into backend-specific source/duplex settings
         bool want_adf = params.use_adf;
         bool want_duplex = params.use_adf && params.use_duplex;
@@ -1331,12 +1462,44 @@ private:
             if ((opt_desc->cap & SANE_CAP_SOFT_SELECT) == 0)
                 continue;
 
-            if (strcmp(opt_desc->name, SANE_NAME_SCAN_RESOLUTION) == 0 && opt_desc->type == SANE_TYPE_INT)
+            if (strcmp(opt_desc->name, SANE_NAME_SCAN_RESOLUTION) == 0
+                && (opt_desc->type == SANE_TYPE_INT || opt_desc->type == SANE_TYPE_FIXED))
             {
-                SANE_Int res = params.resolution;
-                SANE_Status st = sane_control_option(m_handle, i, SANE_ACTION_SET_VALUE, &res, 0);
+                SANE_Status st = SANE_STATUS_GOOD;
+                if (opt_desc->type == SANE_TYPE_INT)
+                {
+                    SANE_Int res = params.resolution;
+                    st = sane_control_option(m_handle, i, SANE_ACTION_SET_VALUE, &res, 0);
+                }
+                else
+                {
+                    SANE_Fixed res = SANE_FIX(params.resolution);
+                    st = sane_control_option(m_handle, i, SANE_ACTION_SET_VALUE, &res, 0);
+                }
+
                 if (st != SANE_STATUS_GOOD)
-                    Debug(QS("SANE set resolution=%d FAILED: %s", (int)res, sane_strstatus(st)));
+                {
+                    Debug(QS("SANE set resolution=%d FAILED: %s",
+                             params.resolution, sane_strstatus(st)));
+                }
+                else
+                {
+                    int applied = 0;
+                    if (opt_desc->type == SANE_TYPE_INT)
+                    {
+                        SANE_Int v = 0;
+                        if (sane_control_option(m_handle, i, SANE_ACTION_GET_VALUE, &v, 0) == SANE_STATUS_GOOD)
+                            applied = (int)v;
+                    }
+                    else
+                    {
+                        SANE_Fixed v = 0;
+                        if (sane_control_option(m_handle, i, SANE_ACTION_GET_VALUE, &v, 0) == SANE_STATUS_GOOD)
+                            applied = (int)SANE_UNFIX(v);
+                    }
+                    Debug(QS("SANE set resolution requested=%d effective=%d",
+                             params.resolution, applied));
+                }
             }
             else if (strcmp(opt_desc->name, SANE_NAME_SCAN_MODE) == 0 && opt_desc->type == SANE_TYPE_STRING)
             {
@@ -1386,7 +1549,16 @@ private:
                     buf[sizeof(buf) - 1] = 0;
                     SANE_Status st = sane_control_option(m_handle, i, SANE_ACTION_SET_VALUE, buf, 0);
                     if (st != SANE_STATUS_GOOD)
+                    {
                         Debug(QS("SANE set mode=<%s> FAILED: %s", buf, sane_strstatus(st)));
+                    }
+                    else
+                    {
+                        QString applied_mode;
+                        if (getOptionString(SANE_NAME_SCAN_MODE, applied_mode))
+                            Debug(QS("SANE set mode requested=<%s> effective=<%s>",
+                                     buf, CSTR(applied_mode)));
+                    }
                 }
             }
             else if (strcmp(opt_desc->name, SANE_NAME_SCAN_SOURCE) == 0 && opt_desc->type == SANE_TYPE_STRING)
@@ -1495,16 +1667,41 @@ private:
         if (!m_handle)
             return;
 
-        //Skip manual scan-area programming when auto page sizing is requested
-        if (params.auto_page_size || params.scan_area.isEmpty())
+        //Prefer the backend's named presets; coordinates are the fallback
+        const QString preset = namedScanAreaFor(params);
+        if (!preset.isEmpty()
+            && (setOptionString("scan-area", preset)
+                || setOptionString("quick-format", preset)))
+        {
+            Debug(QS("SANE area preset=<%s> valid=%d",
+                     CSTR(preset), (int)scanAreaIsValid()));
+            return;
+        }
+
+        if (params.auto_page_size)
+        {
+            //Auto scans the full bed instead of inheriting the previous area
+            const bool tl_x_ok = setOptionValueMm(SANE_NAME_SCAN_TL_X, 0.0);
+            const bool tl_y_ok = setOptionValueMm(SANE_NAME_SCAN_TL_Y, 0.0);
+            const bool br_x_ok = setOptionToMax(SANE_NAME_SCAN_BR_X);
+            const bool br_y_ok = setOptionToMax(SANE_NAME_SCAN_BR_Y);
+            Debug(QS("SANE area: full bed set=%d/%d/%d/%d",
+                     (int)tl_x_ok, (int)tl_y_ok, (int)br_x_ok, (int)br_y_ok));
+            return;
+        }
+
+        if (params.scan_area.isEmpty())
             return;
 
         //Program TL/BR scan area in mm with unit conversion per option descriptor
         //Some backends use inches; handled in setOptionValueMm
-        setOptionValueMm(SANE_NAME_SCAN_TL_X, 0.0);
-        setOptionValueMm(SANE_NAME_SCAN_TL_Y, 0.0);
-        setOptionValueMm(SANE_NAME_SCAN_BR_X, params.scan_area.width());
-        setOptionValueMm(SANE_NAME_SCAN_BR_Y, params.scan_area.height());
+        const bool tl_x_ok = setOptionValueMm(SANE_NAME_SCAN_TL_X, 0.0);
+        const bool tl_y_ok = setOptionValueMm(SANE_NAME_SCAN_TL_Y, 0.0);
+        const bool br_x_ok = setOptionValueMm(SANE_NAME_SCAN_BR_X, params.scan_area.width());
+        const bool br_y_ok = setOptionValueMm(SANE_NAME_SCAN_BR_Y, params.scan_area.height());
+        Debug(QS("SANE area requested=%fx%f mm set=%d/%d/%d/%d",
+                 params.scan_area.width(), params.scan_area.height(),
+                 (int)tl_x_ok, (int)tl_y_ok, (int)br_x_ok, (int)br_y_ok));
     }
 
     QImage

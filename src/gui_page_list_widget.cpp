@@ -30,6 +30,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QSignalBlocker>
+#include <QShortcut>
 #include <QUrl>
 
 #include "document/pdf_importer.hpp"
@@ -398,6 +399,11 @@ PageListWidget::setupUi()
     m_btn_delete->setVisible(false);
     connect(m_btn_delete, SIGNAL(clicked()), this, SLOT(onDeletePageClicked()));
     layout->addWidget(m_btn_delete);
+
+    //Delete key removes the selected page
+    QShortcut *delete_shortcut = new QShortcut(QKeySequence(Qt::Key_Delete), this);
+    delete_shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(delete_shortcut, SIGNAL(activated()), this, SLOT(onDeletePageClicked()));
 }
 
 void
@@ -497,9 +503,38 @@ PageListWidget::updateThumbnail(int index)
 
     item->setIcon(decoratedThumbnailIcon(page));
     item->setText(tr("Page %1").arg(index + 1));
-    item->setToolTip(page.hasHiddenExportModifications()
-        ? tr("This page has image modifications not shown in the page list.")
-        : QString());
+
+    QStringList tips;
+    if (page.hasHiddenExportModifications())
+        tips << tr("This page has image modifications not shown in the page list.");
+
+    tips << tr("%1 x %2 px")
+                .arg(page.pixelSize().width())
+                .arg(page.pixelSize().height());
+
+    if (page.hasEffectiveResolutionDpi())
+    {
+        const QSizeF mm = page.physicalSizeMm(page.pixelSize());
+        tips << tr("%1 x %2 mm at %3 dpi")
+                    .arg(mm.width(), 0, 'f', 1)
+                    .arg(mm.height(), 0, 'f', 1)
+                    .arg(page.effectiveResolutionDpi());
+    }
+
+    if (page.autoPageSize())
+        tips << tr("Requested: device default");
+    else if (!page.scanAreaMm().isEmpty())
+        tips << tr("Requested: %1 x %2 mm")
+                    .arg(page.scanAreaMm().width(), 0, 'f', 0)
+                    .arg(page.scanAreaMm().height(), 0, 'f', 0);
+
+    if (page.hasEffectiveColorMode())
+        tips << tr("Scanned: %1").arg(page.effectiveColorMode());
+
+    if (page.hasReportedDocumentSize())
+        tips << tr("Reported paper: %1").arg(page.reportedPaperName());
+
+    item->setToolTip(tips.join(QLatin1Char('\n')));
 }
 
 QIcon

@@ -180,6 +180,12 @@ private:
     populatePageSizes();
 
     void
+    restorePageSizeSelection();
+
+    int
+    pageSizeIndex(const QString &paper_name) const;
+
+    void
     loadAdjustmentSettings();
 
     void

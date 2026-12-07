@@ -176,6 +176,7 @@ MobileSource::MobileSource(const QString &device_identifier,
     m_capabilities.supports_auto_feed = false;
     m_capabilities.supports_scan_settings = false;
 
+    //TODO back off heartbeat retries while the service is down (5 s -> 60 s)
     m_heartbeat_timer->setInterval(5000);
     connect(m_heartbeat_timer, &QTimer::timeout, this, &MobileSource::onHeartbeatTimer);
 

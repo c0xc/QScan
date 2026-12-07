@@ -117,67 +117,6 @@ makePagedFileName(const QString &base_path, int page_index_0, int page_count, co
     return QDir(dir).filePath(file_name);
 }
 
-static bool
-resolvePageSizeMm(const ScannedPage &page, const QImage &image, QSizeF &mm_out, int &dpi_out)
-{
-    dpi_out = 0;
-    mm_out = QSizeF();
-
-    if (page.hasEffectiveResolutionDpi())
-        dpi_out = page.effectiveResolutionDpi();
-    else if (page.scanResolutionDpi() > 0)
-        dpi_out = page.scanResolutionDpi();
-
-    //Only geometry-changing crop should override a reported document size
-    //Other export-only edits like brightness must not affect physical page size
-    const QRectF unit(0.0, 0.0, 1.0, 1.0);
-    bool has_export_crop = false;
-    if (page.cropMode() != ScannedPage::CropOff)
-    {
-        if (page.isCameraInput())
-            has_export_crop = page.autoCropApplied() && page.hasCameraDocument();
-        else
-            has_export_crop = page.cropRect().isValid() && page.cropRect() != unit;
-    }
-
-    if (!has_export_crop && page.hasReportedDocumentSize())
-    {
-        mm_out = page.reportedDocumentSizeMm();
-        if (!mm_out.isEmpty())
-            return true;
-    }
-
-    if (image.isNull() || image.width() <= 0 || image.height() <= 0)
-        return false;
-
-    //If we have DPI, calculate physical size in mm
-    if (dpi_out > 0)
-    {
-        const qreal w_mm = (qreal)image.width() * 25.4 / (qreal)dpi_out;
-        const qreal h_mm = (qreal)image.height() * 25.4 / (qreal)dpi_out;
-        mm_out = QSizeF(w_mm, h_mm);
-        return !mm_out.isEmpty();
-    }
-
-    //Fallback: no DPI available, use image pixel dimensions as points (72 DPI assumed)
-    //Convert pixels to mm assuming 72 DPI (standard for PDF)
-    const qreal w_mm = (qreal)image.width() * 25.4 / 72.0;
-    const qreal h_mm = (qreal)image.height() * 25.4 / 72.0;
-    mm_out = QSizeF(w_mm, h_mm);
-    dpi_out = 72; //Set fallback DPI
-    return !mm_out.isEmpty();
-}
-
-static int
-resolvePageResolutionDpi(const ScannedPage &page)
-{
-    if (page.hasEffectiveResolutionDpi())
-        return page.effectiveResolutionDpi();
-    if (page.scanResolutionDpi() > 0)
-        return page.scanResolutionDpi();
-    return 0;
-}
-
 static QString
 formatPdfDateUtc(const QDateTime &dt)
 {
@@ -434,9 +373,8 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
 
     //Qt applies the first page layout only when it is set before begin()
     //Calling setPageLayout() after begin() is only documented for the next newPage()
-    QSizeF first_page_mm;
-    int first_dpi = 0;
-    const bool have_first_page_size = resolvePageSizeMm(first_page, first_image, first_page_mm, first_dpi);
+    const QSizeF first_page_mm = first_page.physicalSizeMm(first_image.size());
+    const bool have_first_page_size = !first_page_mm.isEmpty();
 #if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
     if (have_first_page_size)
     {
@@ -465,9 +403,8 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
             return false;
         }
 
-        QSizeF page_mm;
-        int dpi = 0;
-        const bool have_physical_size = resolvePageSizeMm(page, image, page_mm, dpi);
+        const QSizeF page_mm = page.physicalSizeMm(image.size());
+        const bool have_physical_size = !page_mm.isEmpty();
 
     #if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
         if (!first && have_physical_size)
@@ -644,7 +581,7 @@ DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
         const uint32_t height = (uint32_t)image.height();
         const uint16_t samples_per_pixel = grayscale ? 1 : 3;
         const uint16_t photometric = grayscale ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB;
-        const int dpi = resolvePageResolutionDpi(page);
+        const int dpi = page.hasEffectiveResolutionDpi() ? page.effectiveResolutionDpi() : 0;
 
         TIFFSetField(tiff_file, TIFFTAG_IMAGEWIDTH, width);
         TIFFSetField(tiff_file, TIFFTAG_IMAGELENGTH, height);
