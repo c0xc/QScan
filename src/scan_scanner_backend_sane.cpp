@@ -868,7 +868,12 @@ public:
             page_number++;
 
             if (!params.use_adf)
+            {
+                //Flatbed: one page per request; cancel resets the backend so
+                //area/mode changes before the next scan take effect
+                sane_cancel(m_handle);
                 break;
+            }
         }
 
         return true;
