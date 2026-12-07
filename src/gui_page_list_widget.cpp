@@ -21,10 +21,16 @@
 #include <QAbstractItemModel>
 #include <QAction>
 #include <QContextMenuEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDropEvent>
 #include <QEvent>
 #include <QFileInfo>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QImage>
 #include <QInputDialog>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -32,9 +38,13 @@
 #include <QSignalBlocker>
 #include <QShortcut>
 #include <QUrl>
+#include <QVBoxLayout>
+
+#include <algorithm>
 
 #include "document/pdf_importer.hpp"
 #include "gui/pagelistwidget.hpp"
+#include "scan/document_size.hpp"
 
 PageListWidget::PageListWidget(Document *doc, QWidget *parent)
               : QWidget(parent),
@@ -271,6 +281,18 @@ PageListWidget::selectedPageIndex() const
     return m_list->row(item);
 }
 
+QList<int>
+PageListWidget::selectedPageIndices() const
+{
+    QList<int> indexes;
+    const QModelIndexList rows = m_list->selectionModel()->selectedRows();
+    for (const QModelIndex &row : rows)
+        indexes << row.row();
+
+    std::sort(indexes.begin(), indexes.end());
+    return indexes;
+}
+
 void
 PageListWidget::selectPageIndex(int index)
 {
@@ -309,11 +331,120 @@ PageListWidget::onItemSelectionChanged()
 void
 PageListWidget::onDeletePageClicked()
 {
-    int index = selectedPageIndex();
-    if (index >= 0)
+    const QList<int> indexes = selectedPageIndices();
+    if (!indexes.isEmpty())
     {
-        emit deletePageRequested(index);
+        emit deletePagesRequested(indexes);
     }
+}
+
+void
+PageListWidget::showPageInfo(int index)
+{
+    if (!m_document || index < 0 || index >= m_document->pageCount())
+        return;
+
+    const ScannedPage &page = m_document->page(index);
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Page %1 of %2 - Page Info")
+                              .arg(index + 1).arg(m_document->pageCount()));
+
+    QVBoxLayout *layout = new QVBoxLayout(&dialog);
+
+    QFormLayout *source_form = new QFormLayout;
+    const QString source_name = page.sourceDescription().trimmed();
+    source_form->addRow(tr("Source"), new QLabel(source_name.isEmpty()
+        ? page.sourceName() : source_name));
+    if (!source_name.isEmpty() && !page.sourceName().isEmpty())
+        source_form->addRow(tr("Device"), new QLabel(page.sourceName()));
+    source_form->addRow(tr("Backend"), new QLabel(page.backendKind()));
+    source_form->addRow(tr("Scanned"), new QLabel(
+        page.scanTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
+    layout->addLayout(source_form);
+
+    QGroupBox *request_group = new QGroupBox(tr("Request"));
+    QFormLayout *request_form = new QFormLayout(request_group);
+
+    QString request_size;
+    if (page.autoPageSize())
+    {
+        request_size = tr("Auto");
+    }
+    else
+    {
+        const QSizeF mm = page.scanAreaMm();
+        const QString paper = documentSizePaperNameForMm(mm);
+        request_size = paper.isEmpty()
+            ? tr("%1 x %2 mm").arg(mm.width(), 0, 'f', 0).arg(mm.height(), 0, 'f', 0)
+            : tr("%1 (%2 x %3 mm)").arg(paper).arg(mm.width(), 0, 'f', 0).arg(mm.height(), 0, 'f', 0);
+    }
+    request_form->addRow(tr("Page size"), new QLabel(request_size));
+    if (page.scanResolutionDpi() > 0)
+        request_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.scanResolutionDpi())));
+    if (!page.scanColorMode().isEmpty())
+        request_form->addRow(tr("Mode"), new QLabel(page.scanColorMode()));
+    layout->addWidget(request_group);
+
+    QGroupBox *result_group = new QGroupBox(tr("Result"));
+    QFormLayout *result_form = new QFormLayout(result_group);
+    result_form->addRow(tr("Pixels"), new QLabel(tr("%1 x %2 px")
+        .arg(page.pixelSize().width()).arg(page.pixelSize().height())));
+    if (page.hasEffectiveResolutionDpi())
+        result_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.effectiveResolutionDpi())));
+    if (page.hasEffectiveColorMode())
+        result_form->addRow(tr("Mode"), new QLabel(page.effectiveColorMode()));
+    if (page.hasEffectiveResolutionDpi())
+    {
+        const QSizeF mm = page.physicalSizeMm(page.pixelSize());
+        result_form->addRow(tr("Size"), new QLabel(tr("%1 x %2 mm")
+            .arg(mm.width(), 0, 'f', 1).arg(mm.height(), 0, 'f', 1)));
+    }
+    if (page.hasReportedDocumentSize())
+    {
+        const QSizeF mm = page.reportedDocumentSizeMm();
+        const QString paper = page.reportedPaperName();
+        result_form->addRow(tr("Paper"), new QLabel(paper.isEmpty()
+            ? tr("%1 x %2 mm").arg(mm.width(), 0, 'f', 1).arg(mm.height(), 0, 'f', 1)
+            : tr("%1 (%2 x %3 mm)").arg(paper).arg(mm.width(), 0, 'f', 1).arg(mm.height(), 0, 'f', 1)));
+    }
+    layout->addWidget(result_group);
+
+    QGroupBox *adjustments_group = new QGroupBox(tr("Image adjustments"));
+    QFormLayout *adjustments_form = new QFormLayout(adjustments_group);
+    adjustments_form->addRow(tr("Rotation"), new QLabel(tr("%1\u00b0").arg(page.rotation())));
+
+    QString crop_text = tr("Off");
+    if (page.cropMode() == ScannedPage::CropAuto)
+        crop_text = page.autoCropApplied() ? tr("Auto, applied") : tr("Auto");
+    else if (page.cropMode() == ScannedPage::CropManual)
+        crop_text = tr("Manual");
+    adjustments_form->addRow(tr("Crop"), new QLabel(crop_text));
+
+    if (page.scanBrightness() != 0)
+        adjustments_form->addRow(tr("Brightness"), new QLabel(QString::number(page.scanBrightness())));
+    if (page.scanContrast() != 0)
+        adjustments_form->addRow(tr("Contrast"), new QLabel(QString::number(page.scanContrast())));
+
+    const QImage output = page.processedImage();
+    if (!output.isNull())
+    {
+        adjustments_form->addRow(tr("Output"), new QLabel(tr("%1 x %2 px")
+            .arg(output.width()).arg(output.height())));
+        if (page.hasEffectiveResolutionDpi())
+        {
+            const QSizeF mm = page.physicalSizeMm(output.size());
+            adjustments_form->addRow(tr("Output size"), new QLabel(tr("%1 x %2 mm")
+                .arg(mm.width(), 0, 'f', 1).arg(mm.height(), 0, 'f', 1)));
+        }
+    }
+    layout->addWidget(adjustments_group);
+
+    QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    dialog.exec();
 }
 
 void
@@ -376,7 +507,7 @@ PageListWidget::setupUi()
     m_list->setGridSize(QSize(132, 196));
     m_list->setResizeMode(QListWidget::Adjust);
     m_list->setMovement(QListWidget::Snap);
-    m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_list->setDragEnabled(true);
     m_list->setAcceptDrops(true);
     m_list->setDropIndicatorShown(true);
@@ -419,13 +550,15 @@ PageListWidget::onListContextMenuRequested(const QPoint &pos)
     if (!m_document || index < 0 || index >= m_document->pageCount())
         return;
 
-    m_list->setCurrentRow(index);
+    if (!item->isSelected())
+        m_list->setCurrentRow(index);
 
     QMenu menu(this);
 
     QAction *act_move_up = menu.addAction(tr("Move Up"));
     QAction *act_move_down = menu.addAction(tr("Move Down"));
     menu.addSeparator();
+    QAction *act_info = menu.addAction(tr("Page Info..."));
     QAction *act_delete = menu.addAction(tr("Remove Page"));
 
     act_move_up->setEnabled(index > 0);
@@ -434,6 +567,12 @@ PageListWidget::onListContextMenuRequested(const QPoint &pos)
     QAction *chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
     if (!chosen)
         return;
+
+    if (chosen == act_info)
+    {
+        showPageInfo(index);
+        return;
+    }
 
     if (chosen == act_delete)
     {

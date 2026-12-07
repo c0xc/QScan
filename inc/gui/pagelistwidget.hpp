@@ -60,6 +60,9 @@ public:
     int
     selectedPageIndex() const;
 
+    QList<int>
+    selectedPageIndices() const;
+
     void
     selectPageIndex(int index);
 
@@ -76,6 +79,12 @@ signals:
      */
     void
     deletePageRequested(int index);
+
+    /**
+     * Emitted when user requests to delete one or more pages.
+     */
+    void
+    deletePagesRequested(const QList<int> &indexes);
 
 private slots:
 
@@ -126,6 +135,9 @@ private:
 
     void
     renumberListItems();
+
+    void
+    showPageInfo(int index);
 
     void
     reorderPage(int from, int to);

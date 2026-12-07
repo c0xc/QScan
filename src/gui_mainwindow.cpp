@@ -34,6 +34,9 @@
 #include <QVector>
 #include <QDebug>
 
+#include <algorithm>
+#include <functional>
+
 #include "gui/mainwindow.hpp"
 #include "core/profilesettings.hpp"
 #include "processing/page_renderer.hpp"
@@ -274,6 +277,8 @@ MainWindow::setupUi()
         this, SLOT(onPageSelected(int)));
     connect(m_page_list, SIGNAL(deletePageRequested(int)),
         this, SLOT(onDeletePageRequested(int)));
+    connect(m_page_list, SIGNAL(deletePagesRequested(QList<int>)),
+        this, SLOT(onDeletePagesRequested(QList<int>)));
 
     //Create preview
     m_preview = new ScanPreviewWidget(m_splitter);
@@ -1361,50 +1366,40 @@ MainWindow::onPageSelected(int index)
 void
 MainWindow::onDeletePageRequested(int index)
 {
-    if (!m_document)
-        return;
+    onDeletePagesRequested(QList<int>{ index });
+}
 
-    if (index < 0 || index >= m_document->pageCount())
+void
+MainWindow::onDeletePagesRequested(const QList<int> &indexes)
+{
+    if (!m_document || indexes.isEmpty())
         return;
 
     //Persist the current page crop before indices shift
     if (m_current_page_index >= 0 && m_current_page_index < m_document->pageCount())
         commitVisibleCrop();
 
-    m_document->removePage(index);
+    //Remove from the end so the remaining indexes stay valid
+    QList<int> sorted = indexes;
+    std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    for (int index : sorted)
+    {
+        if (index >= 0 && index < m_document->pageCount())
+            m_document->removePage(index);
+    }
+
     if (m_page_list)
         m_page_list->refresh();
 
-    //Adjust current page index
-    if (m_current_page_index == index)
-        m_current_page_index = -1;
-    else if (m_current_page_index > index)
-        --m_current_page_index;
-
-    //Page list stays visible
-    //if (m_document->pageCount() <= 1)
-    //{
-    //    hidePageList();
-    //}
-
-    //Clear preview when empty
+    const int first_removed = sorted.last();
     if (m_document->pageCount() == 0)
     {
         m_current_page_index = -1;
         m_preview->showPlaceholder();
     }
-    else if (m_document->pageCount() == 1)
-    {
-        selectPage(0);
-    }
     else
     {
-        //Select a valid page after deletion
-        int next = m_current_page_index;
-        if (next < 0)
-            next = qMin(index, m_document->pageCount() - 1);
-        next = qBound(0, next, m_document->pageCount() - 1);
-        selectPage(next);
+        selectPage(qBound(0, first_removed, m_document->pageCount() - 1));
     }
 
     updatePageStatusLabel();

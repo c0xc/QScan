@@ -98,6 +98,9 @@ private slots:
     onDeletePageRequested(int index);
 
     void
+    onDeletePagesRequested(const QList<int> &indexes);
+
+    void
     onRotateLeftRequested();
 
     void
