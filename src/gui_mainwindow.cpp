@@ -198,8 +198,6 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_auto_crop_analysis_step_index(0),
             m_last_preview_crop_rect_norm(QRectF(0.0, 0.0, 1.0, 1.0)),
             m_preview_crop_pending_for_scan(false),
-            m_scan_session_base_index(0),
-            m_scan_session_precreated_blank_index(-1),
             m_scan_session_has_received_page(false),
             m_scan_session_params(),
             m_scan_session_params_valid(false),
@@ -374,8 +372,8 @@ MainWindow::setupUi()
     m_status_bar->addPermanentWidget(m_page_status_label);
     m_status_bar->addPermanentWidget(m_size_status_label, 1);
 
-    //Hide page list for single-page workflows
-    hidePageList();
+    //Page list stays visible; shrink-instead-of-hide is undecided
+    //hidePageList();
 }
 
 void
@@ -489,7 +487,7 @@ MainWindow::selectPage(int index)
 }
 
 void
-MainWindow::removePendingBlankPage(int index)
+MainWindow::removePendingBlankPage(int index) //NOTE obsolete unused
 {
     //Validate index against current document
     if (!m_document)
@@ -1032,41 +1030,9 @@ MainWindow::onScanClicked()
     m_scan_session_params_valid = true;
     m_scan_session_has_received_page = false;
 
-    //Each manual (non-ADF) scan creates a new page immediately and selects it
+    //Pages are appended when the source delivers them
     if (!params.use_adf)
-    {
-        ScannedPage placeholder;
-        if (m_scan_source)
-        {
-            placeholder.setSourceName(m_scan_source->deviceName());
-            placeholder.setSourceDescription(m_scan_source->deviceDescription());
-        }
-        placeholder.setScanResolutionDpi(params.resolution);
-        placeholder.setScanColorMode(params.color_mode);
-        placeholder.setScanBrightness(params.brightness);
-        placeholder.setScanContrast(params.contrast);
-        placeholder.setAutoPageSize(params.auto_page_size);
-        placeholder.setScanAreaMm(params.scan_area);
-        placeholder.setUsedAdf(params.use_adf);
-        placeholder.setUsedDuplex(params.use_duplex);
-
-        m_document->addPage(placeholder);
-        const int idx = m_document->pageCount() - 1;
-        m_scan_session_base_index = idx;
-        m_scan_session_precreated_blank_index = idx;
-
-        selectPage(idx);
         m_preview->showPlaceholder();
-
-        if (m_document->pageCount() >= 2)
-            showPageList();
-    }
-    else
-    {
-        //ADF scan: pages will be appended as they arrive
-        m_scan_session_base_index = m_document->pageCount();
-        m_scan_session_precreated_blank_index = -1;
-    }
 
     if (m_scanner_status_label)
         m_scanner_status_label->setText(tr("\u231b Scanning..."));
@@ -1083,10 +1049,6 @@ MainWindow::onScanClicked()
         if (m_scanner_status_label)
             m_scanner_status_label->setText(tr("Ready"));
 
-        if (m_scan_session_precreated_blank_index >= 0 && !m_scan_session_has_received_page)
-            removePendingBlankPage(m_scan_session_precreated_blank_index);
-
-        m_scan_session_precreated_blank_index = -1;
         m_scan_session_has_received_page = false;
         m_scan_session_params_valid = false;
 
@@ -1209,35 +1171,15 @@ MainWindow::onQuitClicked()
 void
 MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::ScanPageInfo &page_info)
 {
+    //The ordinal is a backend detail; the document position is the append point
+    Q_UNUSED(page_number);
+
     m_scan_session_has_received_page = true;
 
-    const int target_index = m_scan_session_base_index + page_number;
-
-    //Ensure the target index exists (ADF pages arrive during a single scan)
-    while (m_document->pageCount() <= target_index)
-    {
-        ScannedPage placeholder;
-        if (m_scan_source)
-        {
-            placeholder.setSourceName(m_scan_source->deviceName());
-            placeholder.setSourceDescription(m_scan_source->deviceDescription());
-        }
-        if (m_scan_session_params_valid)
-        {
-            placeholder.setScanResolutionDpi(m_scan_session_params.resolution);
-            placeholder.setScanColorMode(m_scan_session_params.color_mode);
-            placeholder.setScanBrightness(m_scan_session_params.brightness);
-            placeholder.setScanContrast(m_scan_session_params.contrast);
-            placeholder.setAutoPageSize(m_scan_session_params.auto_page_size);
-            placeholder.setScanAreaMm(m_scan_session_params.scan_area);
-            placeholder.setUsedAdf(m_scan_session_params.use_adf);
-            placeholder.setUsedDuplex(m_scan_session_params.use_duplex);
-        }
-        m_document->addPage(placeholder);
-    }
+    const int target_index = m_document->pageCount();
+    ScannedPage page;
 
     //Warp control: Store original camera frame
-    ScannedPage &page = m_document->page(target_index);
     const bool is_webcam = (page_info.backend_kind == QStringLiteral("Webcam"));
     if (is_webcam)
     {
@@ -1305,6 +1247,8 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     page.setAutoCropApplied(autocrop_was_applied);
     m_preview_crop_pending_for_scan = false;
 
+    m_document->addPage(page);
+
     //Thumbnails and selection state
     markPageModified(target_index);
     selectPage(target_index);
@@ -1312,11 +1256,11 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
     //Preview uses full image plus crop overlay
     showPreviewWithCrop(pagePreviewDisplayImage(page), cropOverlayRectForPage(page));
 
-    //Show page list (2+ pages)
-    if (m_document->pageCount() >= 2)
-    {
-        showPageList();
-    }
+    //Page list stays visible
+    //if (m_document->pageCount() >= 2)
+    //{
+    //    showPageList();
+    //}
 
     //Update size label: show configured area + reported doc size (if any) + received image pixels
     if (m_size_status_label)
@@ -1365,16 +1309,12 @@ MainWindow::onScanComplete()
     {
         //ADF empty or no document on flatbed — no pages were delivered
         statusBar()->showMessage(tr("No pages scanned (document feeder empty?)"), 5000);
-
-        if (m_scan_session_precreated_blank_index >= 0)
-            removePendingBlankPage(m_scan_session_precreated_blank_index);
     }
     else
     {
         statusBar()->showMessage(tr("Scan complete"), 3000);
     }
 
-    m_scan_session_precreated_blank_index = -1;
     m_scan_session_has_received_page = false;
     m_scan_session_params_valid = false;
 
@@ -1388,10 +1328,6 @@ MainWindow::onScanCanceled()
 {
     statusBar()->showMessage(tr("Scan canceled"), 3000);
 
-    if (m_scan_session_precreated_blank_index >= 0 && !m_scan_session_has_received_page)
-        removePendingBlankPage(m_scan_session_precreated_blank_index);
-
-    m_scan_session_precreated_blank_index = -1;
     m_scan_session_has_received_page = false;
     m_scan_session_params_valid = false;
 
@@ -1410,10 +1346,6 @@ MainWindow::onScanError(const QString &error)
     statusBar()->showMessage(tr("Scan failed"), 3000);
 
     //This slot is also used for async preview failures (ScannerSource emits scanError on preview failure)
-    if (m_scan_session_precreated_blank_index >= 0 && !m_scan_session_has_received_page)
-        removePendingBlankPage(m_scan_session_precreated_blank_index);
-
-    m_scan_session_precreated_blank_index = -1;
     m_scan_session_has_received_page = false;
     m_scan_session_params_valid = false;
     setJobRequestPending(false);
@@ -1508,11 +1440,11 @@ MainWindow::onDeletePageRequested(int index)
     else if (m_current_page_index > index)
         --m_current_page_index;
 
-    //Hide page list if <=1 page
-    if (m_document->pageCount() <= 1)
-    {
-        hidePageList();
-    }
+    //Page list stays visible
+    //if (m_document->pageCount() <= 1)
+    //{
+    //    hidePageList();
+    //}
 
     //Clear preview when empty
     if (m_document->pageCount() == 0)

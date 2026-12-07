@@ -734,7 +734,9 @@ MobileSource::updateSessionRuntime(SessionInfo *info, const QByteArray &response
 
     const QString mobile_connected = findSoapText(response_body, QStringLiteral("MobileConnected"));
     if (!mobile_connected.isEmpty())
+    {
         info->mobile_connected = soapBool(mobile_connected);
+    }
 
     const QString preview_active = findSoapText(response_body, QStringLiteral("PreviewActive"));
     if (!preview_active.isEmpty())
@@ -1187,6 +1189,7 @@ MobileSource::onWebSocketTextMessage(const QString &message)
     if (type == QStringLiteral("scan_completed"))
     {
         const QString scan_id = msg.value(QStringLiteral("scan_id")).toString().trimmed();
+        Debug(QS("Scan completed on service: <%s>", CSTR(scan_id)));
         m_session_info.last_scan_id = scan_id;
         m_session_info.scan_state = QStringLiteral("completed");
         emit sessionStateChanged();
@@ -1208,9 +1211,16 @@ MobileSource::onWebSocketTextMessage(const QString &message)
 
     if (type == QStringLiteral("scan_state_changed"))
     {
-        m_session_info.scan_state = msg.value(QStringLiteral("state")).toString().trimmed();
-        if (!msg.value(QStringLiteral("scan_id")).toString().trimmed().isEmpty())
-            m_session_info.last_scan_id = msg.value(QStringLiteral("scan_id")).toString().trimmed();
+        const QString state = msg.value(QStringLiteral("state")).toString().trimmed();
+        const QString scan_id = msg.value(QStringLiteral("scan_id")).toString().trimmed();
+
+        m_session_info.scan_state = state;
+        if (!scan_id.isEmpty())
+            m_session_info.last_scan_id = scan_id;
+
+        if (state == QStringLiteral("proceeding"))
+            beginActiveScan(scan_id);
+
         emit sessionStateChanged();
         refreshSessionState();
 
@@ -1247,6 +1257,17 @@ MobileSource::onWebSocketTextMessage(const QString &message)
                 m_session_info.mobile_last_activity_at = QDateTime::fromString(activity, Qt::ISODate);
             emit sessionStateChanged();
         }
+        return;
+    }
+
+    if (type == QStringLiteral("mobile_error"))
+    {
+        const QString phase = msg.value(QStringLiteral("phase")).toString().trimmed();
+        const QString message = msg.value(QStringLiteral("message")).toString().trimmed();
+        Debug(QS("Phone error <%s>: %s", CSTR(phase), CSTR(message)));
+        emit scanStatusMessage(message.isEmpty()
+            ? tr("Phone reported an error.")
+            : tr("Phone: %1").arg(message));
         return;
     }
 
@@ -1313,16 +1334,14 @@ MobileSource::startScan(const ScanParameters &)
                 return;
             }
 
-            m_pending_scan_id = findSoapText(response.body, QStringLiteral("ScanId"));
-            if (m_pending_scan_id.isEmpty())
+            const QString scan_id = findSoapText(response.body, QStringLiteral("ScanId"));
+            if (scan_id.isEmpty())
             {
                 emit scanError(tr("Server did not return a scan ID."));
                 return;
             }
 
-            m_is_scanning = true;
-            m_session_info.scan_state = QStringLiteral("proceeding");
-            emit scanStarted();
+            beginActiveScan(scan_id);
             emit sessionStateChanged();
             refreshSessionState();
         },
@@ -1348,6 +1367,30 @@ MobileSource::cancelScan()
 }
 
 void
+MobileSource::beginActiveScan(const QString &scan_id)
+{
+    const QString normalized_id = scan_id.trimmed();
+    if (normalized_id.isEmpty())
+        return;
+
+    if (m_is_scanning && m_pending_scan_id == normalized_id)
+        return;
+
+    if (m_is_scanning)
+    {
+        Debug(QS("Ignoring scan <%s> while scan <%s> is active",
+                 CSTR(normalized_id), CSTR(m_pending_scan_id)));
+        return;
+    }
+
+    m_pending_scan_id = normalized_id;
+    m_is_scanning = true;
+    m_session_info.last_scan_id = normalized_id;
+    m_session_info.scan_state = QStringLiteral("proceeding");
+    emit scanStarted();
+}
+
+void
 MobileSource::handleScanCompleted(const QString &scan_id)
 {
     const int generation = m_session_generation;
@@ -1361,6 +1404,7 @@ MobileSource::handleScanCompleted(const QString &scan_id)
 
         if (image.isNull())
         {
+            Debug(QS("Scan image download failed or decoded empty: <%s>", CSTR(scan_id)));
             m_is_scanning = false;
             m_pending_scan_id.clear();
             emit scanError(tr("Failed to download the scanned image from AnyScan."));
@@ -1374,7 +1418,8 @@ MobileSource::handleScanCompleted(const QString &scan_id)
 
         m_is_scanning = false;
         m_pending_scan_id.clear();
-        emit pageScanned(image, 1, page_info);
+        Debug(QS("Scan image ready: <%s> %dx%d", CSTR(scan_id), image.width(), image.height()));
+        emit pageScanned(image, 0, page_info);
         emit scanComplete();
     });
 }

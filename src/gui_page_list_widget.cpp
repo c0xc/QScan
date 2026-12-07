@@ -330,10 +330,10 @@ PageListWidget::onDocumentPageAdded(int index)
 void
 PageListWidget::onDocumentPageRemoved(int index)
 {
-    QListWidgetItem *item = m_list->item(index);
-    if (item)
     {
-        delete item;
+        //Row removal must not run selection callbacks into the main window
+        QSignalBlocker blocker(m_list);
+        delete m_list->takeItem(index);
     }
 
     if (!m_document)

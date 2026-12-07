@@ -217,6 +217,7 @@ set(SOURCES
     src/scan_escl_compatibility_detector.cpp
     src/scan_escl_url.cpp
     src/scan_webcam_source.cpp
+    src/scan_document_scan_controller.cpp
     
     # GUI
     src/gui_mainwindow.cpp
@@ -245,6 +246,7 @@ set(HEADERS_WITH_MOC
     inc/scan/scanner_source.hpp
     inc/scan/webcam_source.hpp
     inc/scan/scan_manager.hpp
+    inc/scan/document_scan_controller.hpp
     inc/gui/mainwindow.hpp
     inc/gui/scanpreviewwidget.hpp
     inc/gui/pagelistwidget.hpp

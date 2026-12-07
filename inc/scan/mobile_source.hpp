@@ -476,6 +476,11 @@ private:
     void
     handleScanCompleted(const QString &scan_id);
 
+    //beginActiveScan(scan_id) -> void
+    //Enters the scan operation once, whatever requested it
+    void
+    beginActiveScan(const QString &scan_id);
+
     QNetworkAccessManager *m_net;
     QWebSocket *m_websocket;
 

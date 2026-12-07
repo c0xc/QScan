@@ -177,9 +177,7 @@ private:
     QRectF m_last_preview_crop_rect_norm;
     bool m_preview_crop_pending_for_scan;
 
-    //Scan-session state: map backend page_number -> document page index
-    int m_scan_session_base_index;
-    int m_scan_session_precreated_blank_index;
+    //Scan-session state: requested settings for results of the active operation
     bool m_scan_session_has_received_page;
     ScanParameters m_scan_session_params;
     bool m_scan_session_params_valid;
@@ -211,7 +209,7 @@ private:
     selectPage(int index);
 
     void
-    removePendingBlankPage(int index);
+    removePendingBlankPage(int index); //NOTE obsolete unused
 
     void
     showPageList();
