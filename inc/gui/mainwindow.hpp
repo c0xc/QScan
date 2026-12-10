@@ -184,6 +184,7 @@ private:
     ScanParameters m_scan_session_params;
     bool m_scan_session_params_valid;
     bool m_job_request_pending;
+    bool m_wait_cursor_active;
 
     //Actions
     QAction *m_act_preview;
@@ -280,6 +281,9 @@ private:
 
     void
     setJobRequestPending(bool pending);
+
+    void
+    setScanningWaitCursor(bool active);
 
     void
     markPageModified(int index);

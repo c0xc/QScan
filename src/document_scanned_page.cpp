@@ -39,6 +39,7 @@ ScannedPage::ScannedPage()
              m_scan_contrast(0),
              m_scan_area_mm(),
              m_auto_page_size(false),
+             m_detect_page_size(false),
              m_used_adf(false),
              m_used_duplex(false),
              m_reported_document_size_valid(false),
@@ -70,6 +71,7 @@ ScannedPage::ScannedPage(const QImage &img)
              m_scan_contrast(0),
              m_scan_area_mm(),
              m_auto_page_size(false),
+             m_detect_page_size(false),
              m_used_adf(false),
              m_used_duplex(false),
              m_reported_document_size_valid(false),
@@ -495,6 +497,18 @@ bool
 ScannedPage::autoPageSize() const
 {
     return m_auto_page_size;
+}
+
+void
+ScannedPage::setDetectPageSize(bool enabled)
+{
+    m_detect_page_size = enabled;
+}
+
+bool
+ScannedPage::detectPageSize() const
+{
+    return m_detect_page_size;
 }
 
 void

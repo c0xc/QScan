@@ -124,6 +124,9 @@ private slots:
     void
     onAdfToggled(bool enabled);
 
+    void
+    onScanSettingChanged();
+
 protected:
 
     bool
@@ -186,10 +189,13 @@ private:
     pageSizeIndex(const QString &paper_name) const;
 
     void
-    loadAdjustmentSettings();
+    restoreScanSettings();
 
     void
-    saveAdjustmentSettings() const;
+    saveScanSettings() const;
+
+    void
+    loadAdjustmentSettings();
 
     void
     updateAdjustmentLabels();

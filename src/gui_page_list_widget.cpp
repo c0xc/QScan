@@ -380,9 +380,13 @@ PageListWidget::showPageInfo(int index)
     QFormLayout *request_form = new QFormLayout(request_group);
 
     QString request_size;
-    if (page.autoPageSize())
+    if (page.detectPageSize())
     {
-        request_size = tr("Auto");
+        request_size = tr("Auto-detect");
+    }
+    else if (page.autoPageSize())
+    {
+        request_size = tr("Maximum area");
     }
     else
     {
@@ -673,8 +677,10 @@ PageListWidget::updateThumbnail(int index)
                     .arg(page.effectiveResolutionDpi());
     }
 
-    if (page.autoPageSize())
-        tips << tr("Requested: device default");
+    if (page.detectPageSize())
+        tips << tr("Requested: auto-detect");
+    else if (page.autoPageSize())
+        tips << tr("Requested: maximum area");
     else if (!page.scanAreaMm().isEmpty())
         tips << tr("Requested: %1 x %2 mm")
                     .arg(page.scanAreaMm().width(), 0, 'f', 0)

@@ -18,6 +18,7 @@
 **
 ****************************************************************************/
 
+#include <QApplication>
 #include <QFileDialog>
 #include <QDir>
 #include <QMessageBox>
@@ -183,6 +184,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_scan_session_params(),
             m_scan_session_params_valid(false),
             m_job_request_pending(false),
+            m_wait_cursor_active(false),
             m_branding_label(0)
 {
     setWindowTitle(tr("QScan"));
@@ -207,6 +209,11 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
     createActions();
     createToolbar();
 
+    //Apply backend capabilities once; they do not change for the source's
+    //lifetime. updateStatusBar() only refreshes labels and enabled state.
+    if (m_control_panel && m_scan_source)
+        m_control_panel->setCapabilities(m_scan_source->capabilities());
+
     //Update status bar
     updateStatusBar();
 
@@ -219,6 +226,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
         {
             setJobRequestPending(false);
             if (m_act_cancel) m_act_cancel->setEnabled(true);
+            setScanningWaitCursor(true);
 
             if (m_scanner_status_label)
                 m_scanner_status_label->setText(tr("\u231b Scanning..."));
@@ -251,6 +259,8 @@ MainWindow::~MainWindow()
     {
         m_scan_source->stopPreview();
     }
+
+    setScanningWaitCursor(false);
 
     delete m_exporter;
     delete m_scan_crop_detector;
@@ -424,10 +434,9 @@ MainWindow::updateStatusBar()
     //Update page counter
     updatePageStatusLabel();
 
-    //Update control panel state from backend capabilities and activity
+    //Refresh control panel enabled state from scan activity
     if (m_control_panel && m_scan_source)
     {
-        m_control_panel->setCapabilities(m_scan_source->capabilities());
         m_control_panel->setScanControlsEnabled(!m_scan_source->isScanning());
     }
 
@@ -592,6 +601,20 @@ MainWindow::setJobRequestPending(bool pending)
 {
     m_job_request_pending = pending;
     updateActionButtons();
+}
+
+void
+MainWindow::setScanningWaitCursor(bool active)
+{
+    if (active == m_wait_cursor_active)
+        return;
+
+    if (active)
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+    else
+        QApplication::restoreOverrideCursor();
+
+    m_wait_cursor_active = active;
 }
 
 void
@@ -1200,6 +1223,7 @@ MainWindow::onPageScanned(const QImage &image, int page_number, const qscan::Sca
         page.setScanBrightness(m_scan_session_params.brightness);
         page.setScanContrast(m_scan_session_params.contrast);
         page.setAutoPageSize(m_scan_session_params.auto_page_size);
+        page.setDetectPageSize(m_scan_session_params.detect_page_size);
         page.setScanAreaMm(m_scan_session_params.scan_area);
         page.setUsedAdf(m_scan_session_params.use_adf);
         page.setUsedDuplex(m_scan_session_params.use_duplex);
@@ -1265,6 +1289,7 @@ MainWindow::onScanComplete()
     m_scan_session_params_valid = false;
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
+    setScanningWaitCursor(false);
 
     updateStatusBar();
 }
@@ -1278,6 +1303,7 @@ MainWindow::onScanCanceled()
     m_scan_session_params_valid = false;
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
+    setScanningWaitCursor(false);
 
     updateStatusBar();
 }
@@ -1297,6 +1323,7 @@ MainWindow::onScanError(const QString &error)
     setJobRequestPending(false);
 
     if (m_act_cancel) m_act_cancel->setEnabled(false);
+    setScanningWaitCursor(false);
     if (!m_scan_source || !m_scan_source->isPreviewActive())
         setPreviewActionIdle();
 

@@ -271,6 +271,12 @@ public:
     autoPageSize() const;
 
     void
+    setDetectPageSize(bool enabled);
+
+    bool
+    detectPageSize() const;
+
+    void
     setUsedAdf(bool enabled);
 
     bool
@@ -359,6 +365,7 @@ private:
     int m_scan_contrast;
     QSizeF m_scan_area_mm;
     bool m_auto_page_size;
+    bool m_detect_page_size;
     bool m_used_adf;
     bool m_used_duplex;
 

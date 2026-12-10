@@ -39,6 +39,7 @@ struct ScanCapabilities
     bool supports_duplex;
     bool supports_color_mode;
     bool supports_auto_page_size;
+    bool supports_page_size_detection;
     bool supports_scan_settings;
     QList<int> supported_resolutions;
     QStringList supported_color_modes;
@@ -54,6 +55,7 @@ struct ScanCapabilities
         , supports_duplex(false)
         , supports_color_mode(true)
         , supports_auto_page_size(false)
+        , supports_page_size_detection(false)
         , supports_scan_settings(true)
         , max_scan_area(210.0, 297.0) //A4 portrait in mm
         , default_scan_area(210.0, 297.0) //A4 portrait in mm
@@ -79,6 +81,7 @@ struct ScanParameters
     bool use_adf;
     bool use_duplex;
     bool auto_page_size;
+    bool detect_page_size;
     bool skip_blank_pages;
     double blank_threshold_percent;
     int brightness;
@@ -91,6 +94,7 @@ struct ScanParameters
         , use_adf(false)
         , use_duplex(false)
         , auto_page_size(false)
+        , detect_page_size(false)
         , skip_blank_pages(false)
         , blank_threshold_percent(0.5)
         , brightness(0)

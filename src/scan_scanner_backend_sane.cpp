@@ -158,6 +158,8 @@ typedef struct
 #define SANE_NAME_SCAN_TL_Y      "tl-y"
 #define SANE_NAME_SCAN_BR_X      "br-x"
 #define SANE_NAME_SCAN_BR_Y      "br-y"
+#define SANE_NAME_PAGE_WIDTH     "page-width"
+#define SANE_NAME_PAGE_HEIGHT    "page-height"
 
 //Runtime SANE function pointers (null until loadSaneLibrary() resolves them)
 //These shadow the original sane_*() symbol names so existing call sites work unchanged
@@ -772,6 +774,8 @@ public:
                 return true;
 
             //Start next page
+            QElapsedTimer page_timer;
+            page_timer.start();
             SANE_Status status = sane_start(m_handle);
             if (status == SANE_STATUS_NO_DOCS)
             {
@@ -783,6 +787,7 @@ public:
                 error_out = QStringLiteral("Failed to start scan: %1").arg(sane_strstatus(status));
                 return false;
             }
+            const qint64 start_ms = page_timer.elapsed();
 
             bool cancelled = false;
             ReadTermination read_termination = ReadEndedAtEof;
@@ -790,6 +795,9 @@ public:
 
             //Read one page
             QImage image = readImage(&cancelled, &read_error, &read_termination);
+            Debug(QS("SANE page timing: sane_start=%lld ms read=%lld ms total=%lld ms",
+                     (long long)start_ms, (long long)(page_timer.elapsed() - start_ms),
+                     (long long)page_timer.elapsed()));
 
             //Collect effective backend settings for downstream logging/debug
             qscan::ScanPageInfo page_info;
@@ -800,6 +808,7 @@ public:
             {
                 page_info.backend_details.insert(QStringLiteral("image.width_px"), image.width());
                 page_info.backend_details.insert(QStringLiteral("image.height_px"), image.height());
+                Debug(QS("SANE page image: %dx%d px", image.width(), image.height()));
             }
 
             if (read_termination == ReadNeedsCancelCleanup || read_termination == ReadEndedWithoutEof)
@@ -1088,6 +1097,163 @@ private:
         return !value_out.isEmpty();
     }
 
+    //optionIsInactive(name) -> bool
+    //True when the option is absent or marked inactive by the backend
+    bool
+    optionIsInactive(const char *option_name) const
+    {
+        const int index = findOptionIndexByName(option_name);
+        if (index < 0)
+            return true;
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        return !opt_desc || (opt_desc->cap & SANE_CAP_INACTIVE);
+    }
+
+    //readLengthMm(name, mm) -> bool
+    //GET a FIXED/INT length option as mm; false when absent, inactive or not a length
+    bool
+    readLengthMm(const char *option_name, double &mm_out) const
+    {
+        mm_out = 0.0;
+        if (!m_handle)
+            return false;
+
+        const int index = findOptionIndexByName(option_name);
+        if (index < 0)
+            return false;
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        if (!opt_desc || (opt_desc->cap & SANE_CAP_INACTIVE))
+            return false;
+
+        double raw = 0.0;
+        if (opt_desc->type == SANE_TYPE_FIXED)
+        {
+            SANE_Fixed v = 0;
+            if (sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &v, 0) != SANE_STATUS_GOOD)
+                return false;
+            raw = SANE_UNFIX(v);
+        }
+        else if (opt_desc->type == SANE_TYPE_INT)
+        {
+            SANE_Int v = 0;
+            if (sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &v, 0) != SANE_STATUS_GOOD)
+                return false;
+            raw = (double)v;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (opt_desc->unit != SANE_UNIT_NONE && opt_desc->unit != SANE_UNIT_MM)
+            return false;
+
+        mm_out = raw;
+        return true;
+    }
+
+    //logOptionDescriptor(name) -> void
+    //Logs one SANE option: type, unit, capability flags, range or list, current value
+    void
+    logOptionDescriptor(const char *option_name) const
+    {
+        if (!m_handle || !option_name)
+            return;
+
+        const int index = findOptionIndexByName(option_name);
+        if (index < 0)
+        {
+            Debug(QS("SANE option <%s>: absent", option_name));
+            return;
+        }
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        if (!opt_desc)
+            return;
+
+        const char *type_name = "?";
+        switch (opt_desc->type)
+        {
+            case SANE_TYPE_BOOL: type_name = "bool"; break;
+            case SANE_TYPE_INT: type_name = "int"; break;
+            case SANE_TYPE_FIXED: type_name = "fixed"; break;
+            case SANE_TYPE_STRING: type_name = "string"; break;
+            case SANE_TYPE_BUTTON: type_name = "button"; break;
+            case SANE_TYPE_GROUP: type_name = "group"; break;
+        }
+
+        const char *unit_name = "?";
+        switch (opt_desc->unit)
+        {
+            case SANE_UNIT_NONE: unit_name = "none"; break;
+            case SANE_UNIT_PIXEL: unit_name = "pixel"; break;
+            case SANE_UNIT_BIT: unit_name = "bit"; break;
+            case SANE_UNIT_MM: unit_name = "mm"; break;
+            case SANE_UNIT_DPI: unit_name = "dpi"; break;
+            case SANE_UNIT_PERCENT: unit_name = "percent"; break;
+            case SANE_UNIT_MICROSECOND: unit_name = "us"; break;
+        }
+
+        QString extra;
+        if (opt_desc->constraint_type == SANE_CONSTRAINT_RANGE && opt_desc->constraint.range)
+        {
+            const bool fixed = opt_desc->type == SANE_TYPE_FIXED;
+            const double min = fixed ? SANE_UNFIX(opt_desc->constraint.range->min)
+                                     : (double)opt_desc->constraint.range->min;
+            const double max = fixed ? SANE_UNFIX(opt_desc->constraint.range->max)
+                                     : (double)opt_desc->constraint.range->max;
+            extra = QStringLiteral("range=%1..%2")
+                        .arg(min, 0, 'g', 6).arg(max, 0, 'g', 6);
+        }
+        else if (opt_desc->constraint_type == SANE_CONSTRAINT_STRING_LIST
+                 && opt_desc->constraint.string_list)
+        {
+            QStringList values;
+            for (int j = 0; opt_desc->constraint.string_list[j] && j < 32; ++j)
+                values << QString::fromLocal8Bit(opt_desc->constraint.string_list[j]);
+            extra = QStringLiteral("values=<%1>").arg(values.join(QLatin1Char('|')));
+        }
+
+        QString current;
+        if (opt_desc->type != SANE_TYPE_GROUP && opt_desc->type != SANE_TYPE_BUTTON
+            && !(opt_desc->cap & SANE_CAP_INACTIVE))
+        {
+            if (opt_desc->type == SANE_TYPE_BOOL)
+            {
+                SANE_Bool v = 0;
+                if (sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &v, 0) == SANE_STATUS_GOOD)
+                    current = QStringLiteral(" value=%1").arg((int)v);
+            }
+            else if (opt_desc->type == SANE_TYPE_INT)
+            {
+                SANE_Int v = 0;
+                if (sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &v, 0) == SANE_STATUS_GOOD)
+                    current = QStringLiteral(" value=%1").arg((int)v);
+            }
+            else if (opt_desc->type == SANE_TYPE_FIXED)
+            {
+                SANE_Fixed v = 0;
+                if (sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &v, 0) == SANE_STATUS_GOOD)
+                    current = QStringLiteral(" value=%1").arg(SANE_UNFIX(v), 0, 'g', 6);
+            }
+            else if (opt_desc->type == SANE_TYPE_STRING && opt_desc->size > 0)
+            {
+                QByteArray buf(opt_desc->size + 1, '\0');
+                if (sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, buf.data(), 0) == SANE_STATUS_GOOD)
+                    current = QStringLiteral(" value=<%1>")
+                                  .arg(QString::fromLocal8Bit(buf.constData()).trimmed());
+            }
+        }
+
+        Debug(QS("SANE option <%s>: type=%s unit=%s cap=%s%s %s%s",
+                 option_name, type_name, unit_name,
+                 (opt_desc->cap & SANE_CAP_SOFT_SELECT) ? "soft" : "ro",
+                 (opt_desc->cap & SANE_CAP_INACTIVE) ? ",inactive" : "",
+                 CSTR(extra), CSTR(current)));
+    }
+
     bool
     setOptionValueMm(const char *option_name, double value_mm)
     {
@@ -1213,6 +1379,28 @@ private:
         }
 
         return paper;
+    }
+
+    //setOptionBool(name, value) -> bool
+    //Writes a SANE_TYPE_BOOL option
+    bool
+    setOptionBool(const char *option_name, bool value)
+    {
+        int index = findOptionIndexByName(option_name);
+        if (index < 0)
+            return false;
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        if (!opt_desc || opt_desc->type != SANE_TYPE_BOOL)
+            return false;
+        if ((opt_desc->cap & SANE_CAP_SOFT_SELECT) == 0)
+            return false;
+
+        SANE_Bool v = value ? SANE_TRUE : SANE_FALSE;
+        SANE_Status st = sane_control_option(m_handle, index, SANE_ACTION_SET_VALUE, &v, 0);
+        if (st != SANE_STATUS_GOOD)
+            Debug(QS("SANE set <%s> FAILED: %s", option_name, sane_strstatus(st)));
+        return st == SANE_STATUS_GOOD;
     }
 
     //Set an option to the maximum of its range, in the option's own unit
@@ -1428,6 +1616,32 @@ private:
 
         if (m_capabilities.supported_color_modes.isEmpty())
             m_capabilities.supported_color_modes << "Color" << "Gray" << "BW";
+
+        //Log the options that decide page size and paper detection, so a device
+        //log shows what the backend exposes without a separate probe run
+        logOptionDescriptor(SANE_NAME_PAGE_WIDTH);
+        logOptionDescriptor(SANE_NAME_PAGE_HEIGHT);
+        logOptionDescriptor(SANE_NAME_SCAN_TL_X);
+        logOptionDescriptor(SANE_NAME_SCAN_TL_Y);
+        logOptionDescriptor(SANE_NAME_SCAN_BR_X);
+        logOptionDescriptor(SANE_NAME_SCAN_BR_Y);
+        logOptionDescriptor("scan-area");
+        logOptionDescriptor("scan-area-is-valid");
+        logOptionDescriptor("quick-format");
+        logOptionDescriptor("swcrop");
+        logOptionDescriptor("swdeskew");
+        logOptionDescriptor("swdespeck");
+        logOptionDescriptor("overscan");
+        logOptionDescriptor("ald");
+        logOptionDescriptor("awd");
+        logOptionDescriptor("bgcolor");
+
+        //Page-size detection = device lower-edge (ald) + software width crop
+        //(swcrop). Tested with the Fujitsu fi-7160.
+        m_capabilities.supports_page_size_detection =
+            m_capabilities.supports_auto_feed
+            && findOptionIndexByName("ald") >= 0
+            && findOptionIndexByName("swcrop") >= 0;
     }
 
     void
@@ -1672,6 +1886,35 @@ private:
         if (!m_handle)
             return;
 
+        if (params.detect_page_size)
+        {
+            //Auto-detect: the scanner stops at the sheet's lower edge (ald) and
+            //the driver crops the width to the paper (swcrop). The window is the
+            //device maximum; ald ends the scan at the sheet, so no long feed.
+            //Tested with the Fujitsu fi-7160.
+            setOptionToMax(SANE_NAME_PAGE_WIDTH);
+            setOptionToMax(SANE_NAME_PAGE_HEIGHT);
+            setOptionValueMm(SANE_NAME_SCAN_TL_X, 0.0);
+            setOptionValueMm(SANE_NAME_SCAN_TL_Y, 0.0);
+            setOptionToMax(SANE_NAME_SCAN_BR_X);
+            setOptionToMax(SANE_NAME_SCAN_BR_Y);
+            const bool ald_ok = setOptionBool("ald", true);
+            const bool swcrop_ok = setOptionBool("swcrop", true);
+
+            double br_x = 0.0, br_y = 0.0;
+            readLengthMm(SANE_NAME_SCAN_BR_X, br_x);
+            readLengthMm(SANE_NAME_SCAN_BR_Y, br_y);
+            Debug(QS("SANE area: detect ald=%d swcrop=%d window=%.1fx%.1f mm",
+                     (int)ald_ok, (int)swcrop_ok, br_x, br_y));
+            return;
+        }
+
+        //Detection options persist on the open handle; a plain area scan must
+        //not inherit ald/swcrop from a previous Auto-detect scan. No-ops on
+        //backends without these options.
+        setOptionBool("ald", false);
+        setOptionBool("swcrop", false);
+
         //Prefer the backend's named presets; coordinates are the fallback
         const QString preset = namedScanAreaFor(params);
         if (!preset.isEmpty()
@@ -1685,18 +1928,51 @@ private:
 
         if (params.auto_page_size)
         {
-            //Auto scans the full bed instead of inheriting the previous area
+            //Maximum area: raise the paper size first, otherwise the area range
+            //is clamped to the driver's default page (sane-fujitsu defaults to
+            //US Letter, so an A4 sheet is cut at 279 mm)
+            bool pw_ok = false;
+            bool ph_ok = false;
+            if (!optionIsInactive(SANE_NAME_PAGE_WIDTH) && !optionIsInactive(SANE_NAME_PAGE_HEIGHT))
+            {
+                pw_ok = setOptionToMax(SANE_NAME_PAGE_WIDTH);
+                ph_ok = setOptionToMax(SANE_NAME_PAGE_HEIGHT);
+            }
+
             const bool tl_x_ok = setOptionValueMm(SANE_NAME_SCAN_TL_X, 0.0);
             const bool tl_y_ok = setOptionValueMm(SANE_NAME_SCAN_TL_Y, 0.0);
             const bool br_x_ok = setOptionToMax(SANE_NAME_SCAN_BR_X);
             const bool br_y_ok = setOptionToMax(SANE_NAME_SCAN_BR_Y);
-            Debug(QS("SANE area: full bed set=%d/%d/%d/%d",
-                     (int)tl_x_ok, (int)tl_y_ok, (int)br_x_ok, (int)br_y_ok));
+
+            double pw = 0.0, ph = 0.0, br_x = 0.0, br_y = 0.0;
+            readLengthMm(SANE_NAME_PAGE_WIDTH, pw);
+            readLengthMm(SANE_NAME_PAGE_HEIGHT, ph);
+            readLengthMm(SANE_NAME_SCAN_BR_X, br_x);
+            readLengthMm(SANE_NAME_SCAN_BR_Y, br_y);
+
+            Debug(QS("SANE area: maximum page=%d/%d set=%d/%d/%d/%d applied page=%.1fx%.1f br=%.1fx%.1f mm",
+                     (int)pw_ok, (int)ph_ok,
+                     (int)tl_x_ok, (int)tl_y_ok, (int)br_x_ok, (int)br_y_ok,
+                     pw, ph, br_x, br_y));
             return;
         }
 
         if (params.scan_area.isEmpty())
             return;
+
+        //Paper size drives the area range and the scanner's centering and
+        //double-feed checks; set it before the area so the old page does not
+        //limit the new one
+        const QString paper = documentSizePaperNameForMm(params.scan_area);
+        bool pw_ok = false;
+        bool ph_ok = false;
+        if (!paper.isEmpty()
+            && !optionIsInactive(SANE_NAME_PAGE_WIDTH)
+            && !optionIsInactive(SANE_NAME_PAGE_HEIGHT))
+        {
+            pw_ok = setOptionValueMm(SANE_NAME_PAGE_WIDTH, params.scan_area.width());
+            ph_ok = setOptionValueMm(SANE_NAME_PAGE_HEIGHT, params.scan_area.height());
+        }
 
         //Program TL/BR scan area in mm with unit conversion per option descriptor
         //Some backends use inches; handled in setOptionValueMm
@@ -1704,9 +1980,18 @@ private:
         const bool tl_y_ok = setOptionValueMm(SANE_NAME_SCAN_TL_Y, 0.0);
         const bool br_x_ok = setOptionValueMm(SANE_NAME_SCAN_BR_X, params.scan_area.width());
         const bool br_y_ok = setOptionValueMm(SANE_NAME_SCAN_BR_Y, params.scan_area.height());
-        Debug(QS("SANE area requested=%fx%f mm set=%d/%d/%d/%d",
-                 params.scan_area.width(), params.scan_area.height(),
-                 (int)tl_x_ok, (int)tl_y_ok, (int)br_x_ok, (int)br_y_ok));
+
+        double pw = 0.0, ph = 0.0, br_x = 0.0, br_y = 0.0;
+        readLengthMm(SANE_NAME_PAGE_WIDTH, pw);
+        readLengthMm(SANE_NAME_PAGE_HEIGHT, ph);
+        readLengthMm(SANE_NAME_SCAN_BR_X, br_x);
+        readLengthMm(SANE_NAME_SCAN_BR_Y, br_y);
+
+        Debug(QS("SANE area requested=<%s> %.1fx%.1f mm page=%d/%d set=%d/%d/%d/%d applied page=%.1fx%.1f br=%.1fx%.1f mm",
+                 CSTR(paper), params.scan_area.width(), params.scan_area.height(),
+                 (int)pw_ok, (int)ph_ok,
+                 (int)tl_x_ok, (int)tl_y_ok, (int)br_x_ok, (int)br_y_ok,
+                 pw, ph, br_x, br_y));
     }
 
     QImage
@@ -1732,6 +2017,10 @@ private:
             Debug(QS("sane_get_parameters() FAILED: %d (%s)", status, sane_strstatus(status)));
             return QImage();
         }
+
+        Debug(QS("SANE page params: ppl=%d lines=%d bpl=%d depth=%d format=%d",
+                 parms.pixels_per_line, parms.lines, parms.bytes_per_line,
+                 parms.depth, (int)parms.format));
 
         //Fallback bytes-per-line math for broken backends
         //SANE: some backends report bytes_per_line==0 during streaming
