@@ -1019,6 +1019,13 @@ MainWindow::onScanClicked()
         return;
     }
 
+    //Ignore repeated activations while a scan is already running or queued
+    if (m_scan_source->isScanning() || m_job_request_pending)
+    {
+        statusBar()->showMessage(tr("Scan already in progress"), 2000);
+        return;
+    }
+
     //Stop live preview before scanning and uncheck button
     if (m_scan_source->isPreviewActive())
     {
