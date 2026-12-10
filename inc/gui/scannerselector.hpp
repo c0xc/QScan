@@ -60,8 +60,9 @@ private slots:
     void
     onDeviceSelectionChanged();
 
+    //Persists the picked device, then accepts the dialog
     void
-    onOkClicked();
+    commitSelection();
 
 private:
 

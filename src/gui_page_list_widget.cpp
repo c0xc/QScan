@@ -21,30 +21,98 @@
 #include <QAbstractItemModel>
 #include <QAction>
 #include <QContextMenuEvent>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDrag>
 #include <QDropEvent>
 #include <QEvent>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QImage>
-#include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPainter>
+#include <QScopedPointer>
 #include <QSignalBlocker>
 #include <QShortcut>
+#include <QTemporaryDir>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
 
+#include "core/profilesettings.hpp"
+#include "document/documentexporter.hpp"
 #include "document/pdf_importer.hpp"
 #include "gui/pagelistwidget.hpp"
 #include "scan/document_size.hpp"
+
+namespace {
+
+//Drag mime data for page thumbnails
+//Advertises text/uri-list; page files are written only when a receiver asks
+class PageDragMimeData : public QMimeData
+{
+public:
+
+    PageDragMimeData(PageListWidget *owner,
+                     const QList<int> &pages,
+                     const QMimeData *item_model_data);
+
+    QStringList
+    formats() const override;
+
+    bool
+    hasFormat(const QString &mime_type) const override;
+
+protected:
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QVariant
+    retrieveData(const QString &mime_type, QMetaType type) const override;
+#else
+    QVariant
+    retrieveData(const QString &mime_type, QVariant::Type type) const override;
+#endif
+
+private:
+
+    //Runs the export once; later calls reuse the result
+    void
+    ensureFilesWritten() const;
+
+    PageListWidget *m_owner;
+    QList<int> m_pages;
+    mutable bool m_files_written;
+    mutable bool m_files_ok;
+};
+
+//List widget whose drags carry exported page files to file managers
+class PageDragListWidget : public QListWidget
+{
+public:
+
+    //eager: write drag files at drag start instead of on request
+    PageDragListWidget(PageListWidget *owner, bool eager)
+                      : m_owner(owner),
+                        m_eager(eager) {}
+
+protected:
+
+    void
+    startDrag(Qt::DropActions supported_actions) override;
+
+private:
+
+    PageListWidget *m_owner;
+    bool m_eager;
+};
+
+}
 
 PageListWidget::PageListWidget(Document *doc, QWidget *parent)
               : QWidget(parent),
@@ -91,6 +159,11 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove)
     {
         QDropEvent *drop = static_cast<QDropEvent*>(event);
+
+        //Own page drags carry urls too; the view needs them for reordering
+        if (drop->source() == m_list)
+            return QWidget::eventFilter(obj, event);
+
         if (drop->mimeData() && drop->mimeData()->hasUrls())
         {
             drop->acceptProposedAction();
@@ -187,24 +260,8 @@ PageListWidget::tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos)
     if (pdf_paths.isEmpty())
         return false;
 
-    bool ok = false;
-    const QString dpi_text = QInputDialog::getText(this,
-        tr("Import PDF"),
-        tr("Render DPI:"),
-        QLineEdit::Normal,
-        QString(),
-        &ok);
-
-    if (!ok)
-        return true;
-
-    bool dpi_ok = false;
-    const int dpi = dpi_text.trimmed().toInt(&dpi_ok);
-    if (!dpi_ok || dpi <= 0)
-    {
-        QMessageBox::critical(this, tr("PDF Import Failed"), tr("DPI must be a positive integer."));
-        return true;
-    }
+    //Sane default
+    const int dpi = 300;
 
     QVector<ScannedPage> imported;
     imported.reserve(16);
@@ -367,13 +424,22 @@ PageListWidget::showPageInfo(int index)
 
     QFormLayout *source_form = new QFormLayout;
     const QString source_name = page.sourceDescription().trimmed();
-    source_form->addRow(tr("Source"), new QLabel(source_name.isEmpty()
-        ? page.sourceName() : source_name));
+
+    QLabel *source_label = new QLabel(source_name.isEmpty()
+        ? page.sourceName() : source_name);
+    source_label->setWordWrap(true);
+    source_form->addRow(tr("Source"), source_label);
+
     if (!source_name.isEmpty() && !page.sourceName().isEmpty())
         source_form->addRow(tr("Device"), new QLabel(page.sourceName()));
-    source_form->addRow(tr("Backend"), new QLabel(page.backendKind()));
-    source_form->addRow(tr("Scanned"), new QLabel(
-        page.scanTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
+
+    if (!page.backendKind().trimmed().isEmpty())
+        source_form->addRow(tr("Backend"), new QLabel(page.backendKind()));
+
+    if (page.scanTime().isValid())
+        source_form->addRow(tr("Added"), new QLabel(
+            page.scanTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
+
     layout->addLayout(source_form);
 
     QGroupBox *request_group = new QGroupBox(tr("Request"));
@@ -516,7 +582,13 @@ PageListWidget::setupUi()
     layout->setContentsMargins(4, 4, 4, 4);
 
     //List widget
-    m_list = new QListWidget;
+    //DEBUG: write page files at drag start instead of on request by the
+    //receiver; lets the two strategies be compared without code changes
+    bool drag_export_eager = false;
+    if (ProfileSettings *settings = ProfileSettings::useDefaultProfile())
+        drag_export_eager = settings->variant(QStringLiteral("debug.drag_export_eager"), false).toBool();
+
+    m_list = new PageDragListWidget(this, drag_export_eager);
     m_list->setViewMode(QListWidget::IconMode);
     m_list->setFlow(QListView::TopToBottom);
     m_list->setWrapping(false);
@@ -677,15 +749,6 @@ PageListWidget::updateThumbnail(int index)
                     .arg(page.effectiveResolutionDpi());
     }
 
-    if (page.detectPageSize())
-        tips << tr("Requested: auto-detect");
-    else if (page.autoPageSize())
-        tips << tr("Requested: maximum area");
-    else if (!page.scanAreaMm().isEmpty())
-        tips << tr("Requested: %1 x %2 mm")
-                    .arg(page.scanAreaMm().width(), 0, 'f', 0)
-                    .arg(page.scanAreaMm().height(), 0, 'f', 0);
-
     if (page.hasEffectiveColorMode())
         tips << tr("Scanned: %1").arg(page.effectiveColorMode());
 
@@ -768,4 +831,169 @@ PageListWidget::insertionRowForPosition(const QPoint &pos) const
         return row;
 
     return row + 1;
+}
+
+void
+PageDragListWidget::startDrag(Qt::DropActions supported_actions)
+{
+    Q_UNUSED(supported_actions); //in-list drops reorder, outside drops copy
+
+    const QModelIndexList indexes = selectionModel()->selectedRows();
+    if (indexes.isEmpty())
+        return;
+
+    QList<int> pages;
+    for (const QModelIndex &index : indexes)
+        pages << index.row();
+
+    //Item model data keeps the page list accepting its own drags
+    QScopedPointer<QMimeData> item_data(model()->mimeData(indexes));
+
+    QMimeData *mime_data = 0;
+    if (m_eager)
+    {
+        //DEBUG: files written before the drag starts
+        const QList<QUrl> urls = m_owner->writeDragExportFiles(pages);
+        if (urls.isEmpty())
+        {
+            const QString error = m_owner->dragExportError();
+            QMessageBox::critical(m_owner, QObject::tr("Export Failed"),
+                error.isEmpty() ? QObject::tr("Export failed.") : error);
+            return;
+        }
+
+        QMimeData *plain = new QMimeData;
+        plain->setUrls(urls);
+        const QStringList types = item_data->formats();
+        for (const QString &type : types)
+            plain->setData(type, item_data->data(type));
+        mime_data = plain;
+    }
+    else
+    {
+        mime_data = new PageDragMimeData(m_owner, pages, item_data.data());
+    }
+
+    QDrag *drag = new QDrag(this);
+    drag->setMimeData(mime_data);
+
+    if (QListWidgetItem *first_item = item(pages.first()))
+        drag->setPixmap(first_item->icon().pixmap(120, 170));
+
+    drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
+
+    if (!m_eager)
+    {
+        const QString error = m_owner->dragExportError();
+        if (!error.isEmpty())
+            QMessageBox::critical(m_owner, QObject::tr("Export Failed"), error);
+    }
+}
+
+PageDragMimeData::PageDragMimeData(PageListWidget *owner,
+                                   const QList<int> &pages,
+                                   const QMimeData *item_model_data)
+                  : m_owner(owner),
+                    m_pages(pages),
+                    m_files_written(false),
+                    m_files_ok(false)
+{
+    if (!item_model_data)
+        return;
+
+    const QStringList types = item_model_data->formats();
+    for (const QString &type : types)
+        setData(type, item_model_data->data(type));
+}
+
+QStringList
+PageDragMimeData::formats() const
+{
+    QStringList types = QMimeData::formats();
+    if (!types.contains(QStringLiteral("text/uri-list")))
+        types.prepend(QStringLiteral("text/uri-list"));
+    return types;
+}
+
+bool
+PageDragMimeData::hasFormat(const QString &mime_type) const
+{
+    if (mime_type == QStringLiteral("text/uri-list"))
+    {
+        ensureFilesWritten();
+        return m_files_ok;
+    }
+
+    return QMimeData::hasFormat(mime_type);
+}
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+QVariant
+PageDragMimeData::retrieveData(const QString &mime_type, QMetaType type) const
+#else
+QVariant
+PageDragMimeData::retrieveData(const QString &mime_type, QVariant::Type type) const
+#endif
+{
+    if (mime_type == QStringLiteral("text/uri-list"))
+        ensureFilesWritten();
+
+    return QMimeData::retrieveData(mime_type, type);
+}
+
+void
+PageDragMimeData::ensureFilesWritten() const
+{
+    if (m_files_written)
+        return;
+
+    //A failed export is not retried per query
+    m_files_written = true;
+
+    const QList<QUrl> urls = m_owner->writeDragExportFiles(m_pages);
+    m_files_ok = !urls.isEmpty();
+
+    if (m_files_ok)
+    {
+        //Also serves in-process receivers, which read urls() from the store
+        const_cast<PageDragMimeData*>(this)->setUrls(urls);
+    }
+}
+
+QList<QUrl>
+PageListWidget::writeDragExportFiles(const QList<int> &pages)
+{
+    m_drag_export_error.clear();
+
+    if (!m_document || pages.isEmpty())
+        return QList<QUrl>();
+
+    if (!m_drag_export_dir.isValid())
+    {
+        m_drag_export_error = tr("No temporary export directory available.");
+        return QList<QUrl>();
+    }
+
+    const QString base = m_drag_export_dir.filePath(QStringLiteral("scan_%1")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"))));
+
+    DocumentExporter exporter(*m_document);
+    if (!exporter.exportPagesAsImages(base, DocumentExporter::PNG, pages))
+    {
+        m_drag_export_error = exporter.lastError();
+        return QList<QUrl>();
+    }
+
+    QList<QUrl> urls;
+    const QStringList files = exporter.writtenFiles();
+    for (const QString &path : files)
+        urls << QUrl::fromLocalFile(path);
+
+    return urls;
+}
+
+QString
+PageListWidget::dragExportError() const
+{
+    return m_drag_export_error;
 }

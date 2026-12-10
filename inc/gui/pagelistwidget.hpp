@@ -24,6 +24,7 @@
 #include <QWidget>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTemporaryDir>
 #include <QVBoxLayout>
 #include <QModelIndex>
 #include <QPoint>
@@ -62,6 +63,15 @@ public:
 
     QList<int>
     selectedPageIndices() const;
+
+    //Local urls of the listed pages as image files in the session drag
+    //directory; empty when one write failed
+    QList<QUrl>
+    writeDragExportFiles(const QList<int> &pages);
+
+    //Reason the last drag export failed; empty when fine
+    QString
+    dragExportError() const;
 
     void
     selectPageIndex(int index);
@@ -123,6 +133,9 @@ private:
     Document *m_document;
     QListWidget *m_list;
     QPushButton *m_btn_delete;
+
+    QTemporaryDir m_drag_export_dir;
+    QString m_drag_export_error;
 
     bool m_ignore_document_reorder;
     bool m_ignore_list_rows_moved;

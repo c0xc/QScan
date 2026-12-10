@@ -147,7 +147,6 @@ private:
     //Backend components
     ScanSource *m_scan_source;
     Document *m_document;
-    DocumentExporter *m_exporter;
     
     //Processing components
     ScanCropDetector *m_scan_crop_detector;

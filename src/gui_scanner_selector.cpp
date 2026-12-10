@@ -229,15 +229,18 @@ ScannerSelector::onDeviceSelectionChanged()
 }
 
 void
-ScannerSelector::onOkClicked()
+ScannerSelector::commitSelection()
 {
-    //Persist last-used per backend kind (profile-local)
     if (!m_selected_device.isEmpty())
     {
         ProfileSettings *settings = ProfileSettings::useDefaultProfile();
-        settings->setVariant(lastUsedKeyForDevice(m_selected_device), m_selected_device);
-        settings->save();
+        if (settings)
+        {
+            settings->setVariant(lastUsedKeyForDevice(m_selected_device), m_selected_device);
+            settings->save(); //TODO auto-commit
+        }
     }
+
     accept();
 }
 
@@ -280,7 +283,7 @@ ScannerSelector::setupUi()
     connect(m_device_list, SIGNAL(currentRowChanged(int)),
             this, SLOT(onDeviceSelectionChanged()));
     connect(m_device_list, SIGNAL(itemDoubleClicked(QListWidgetItem*)),
-            this, SLOT(onOkClicked()));
+            this, SLOT(commitSelection()));
     
     //Capabilities display
     m_capabilities_label = new QLabel;
@@ -359,7 +362,7 @@ ScannerSelector::setupUi()
     m_btn_ok = new QPushButton(tr("OK"));
     m_btn_ok->setEnabled(false);
     m_btn_ok->setDefault(true);
-    connect(m_btn_ok, SIGNAL(clicked()), this, SLOT(onOkClicked()));
+    connect(m_btn_ok, SIGNAL(clicked()), this, SLOT(commitSelection()));
     button_layout->addWidget(m_btn_ok);
     
     m_btn_cancel = new QPushButton(tr("Cancel"));

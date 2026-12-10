@@ -160,7 +160,6 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
           : QMainWindow(parent),
             m_scan_source(source),
             m_document(0),
-            m_exporter(0),
                         m_scan_crop_detector(0),
                         m_camera_crop_detector(0),
             m_preview(0),
@@ -192,9 +191,6 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
 
     //Create document
     m_document = new Document(this);
-
-    //Create exporter
-    m_exporter = new DocumentExporter;
 
     //Create processors
     m_scan_crop_detector = new ScanCropDetector;
@@ -262,7 +258,6 @@ MainWindow::~MainWindow()
 
     setScanningWaitCursor(false);
 
-    delete m_exporter;
     delete m_scan_crop_detector;
     delete m_camera_crop_detector;
 }
@@ -1134,21 +1129,41 @@ MainWindow::onSaveClicked()
             tr("Unsupported file type: %1").arg(suffix));
         return;
     }
-    if (!m_exporter)
-    {
-        QMessageBox::critical(this, tr("Save"), tr("Exporter not available."));
-        return;
-    }
+    //Each export operation gets its own exporter
+    DocumentExporter exporter(*m_document);
 
-    //Call exporter - multipage (if supported) or current page
+    //Call exporter - container (PDF/TIFF), or image file(s)
+    QList<int> pages = m_page_list ? m_page_list->selectedPageIndices() : QList<int>();
+
     bool ok = false;
     if (format == DocumentExporter::PDF || format == DocumentExporter::TIFF)
     {
-        ok = m_exporter->exportDocument(*m_document, filename, format);
+        ok = exporter.exportDocument(filename, format);
+    }
+    else if (pages.size() > 1)
+    {
+        //One file per selected page, named from the typed base name
+        const QStringList targets = exporter.plannedFiles(filename, format, pages);
+        QStringList conflicts;
+        for (const QString &target : targets)
+        {
+            if (QFileInfo::exists(target))
+                conflicts << QFileInfo(target).fileName();
+        }
+
+        if (!conflicts.isEmpty())
+        {
+            const QMessageBox::StandardButton answer = QMessageBox::question(this, tr("Save"),
+                tr("These files already exist:\n%1\n\nReplace them?").arg(conflicts.join(QLatin1Char('\n'))));
+            if (answer != QMessageBox::Yes)
+                return;
+        }
+
+        ok = exporter.exportPagesAsImages(filename, format, pages);
     }
     else
     {
-        int idx = m_current_page_index;
+        int idx = pages.isEmpty() ? m_current_page_index : pages.first();
         if (idx < 0 && m_document->pageCount() > 0)
             idx = 0;
 
@@ -1158,19 +1173,20 @@ MainWindow::onSaveClicked()
             return;
         }
 
-        ok = m_exporter->exportSingleImage(m_document->page(idx), filename, format);
+        ok = exporter.exportSingleImage(idx, filename, format);
     }
 
     //Export failure dialog
     if (!ok)
     {
-        const QString err = m_exporter->lastError();
+        const QString err = exporter.lastError();
         QMessageBox::critical(this, tr("Save Failed"), err.isEmpty() ? tr("Unknown error") : err);
         return;
     }
 
-    //Export success dialog
-    QMessageBox::information(this, tr("Save"), tr("Saved successfully."));
+    //Export success: brief status bar note, no dialog
+    if (m_status_bar)
+        m_status_bar->showMessage(tr("Saved!"), 3000);
 }
 
 void

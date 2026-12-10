@@ -99,24 +99,6 @@ formatNameForExport(DocumentExporter::ExportFormat format)
     return QString();
 }
 
-//Unused but useful+tested functions are not a bad thing (c0xc)
-static QString
-makePagedFileName(const QString &base_path, int page_index_0, int page_count, const QString &suffix)
-{
-    QFileInfo info(base_path);
-
-    const QString dir = info.absolutePath();
-    QString base = info.completeBaseName();
-    if (base.isEmpty())
-        base = QStringLiteral("scan");
-
-    const int digits = page_count >= 1000 ? 4 : 3;
-    const QString page_text = QStringLiteral("%1").arg(page_index_0 + 1, digits, 10, QLatin1Char('0'));
-    const QString file_name = QStringLiteral("%1_p%2.%3").arg(base, page_text, suffix);
-
-    return QDir(dir).filePath(file_name);
-}
-
 static QString
 formatPdfDateUtc(const QDateTime &dt)
 {
@@ -243,18 +225,19 @@ injectPdfMetadataWithQpdf(const Document &doc,
 
 }
 
-DocumentExporter::DocumentExporter()
+DocumentExporter::DocumentExporter(const Document &document)
+              : m_document(document)
 {
 }
 
 bool
-DocumentExporter::exportDocument(const Document &doc,
-                                const QString &path,
-                                ExportFormat format)
+DocumentExporter::exportDocument(const QString &path,
+                                 ExportFormat format)
 {
     m_last_error.clear();
+    m_written_files.clear();
 
-    if (doc.pageCount() <= 0)
+    if (m_document.pageCount() <= 0)
     {
         m_last_error = QStringLiteral("No pages to export");
         return false;
@@ -266,35 +249,54 @@ DocumentExporter::exportDocument(const Document &doc,
         return false;
     }
 
+    bool ok = false;
     if (format == PDF)
-        return exportToPDF(doc, path);
-
-    if (format == TIFF)
-        return exportToTIFF(doc, path);
-
-    const QString fmt = formatNameForExport(format);
-    if (fmt.isEmpty())
+        ok = exportToPDF(path);
+    else if (format == TIFF)
+        ok = exportToTIFF(path);
+    else
     {
+        Q_ASSERT(false);
         m_last_error = QStringLiteral("Unsupported export format");
         return false;
     }
 
-    //Image formats are single-page only; caller must decide which page to export
-    if (doc.pageCount() != 1)
-    {
-        m_last_error = QStringLiteral("This format supports only a single page");
-        return false;
-    }
+    if (ok)
+        m_written_files << path;
 
-    return exportSingleImage(doc.page(0), path, format);
+    return ok;
 }
 
 bool
-DocumentExporter::exportSingleImage(const ScannedPage &page,
+DocumentExporter::exportSingleImage(int page_index,
                                    const QString &path,
                                    ExportFormat format)
 {
     m_last_error.clear();
+    m_written_files.clear();
+
+    return writePageImage(page_index, path, format);
+}
+
+bool
+DocumentExporter::writePageImage(int page_index,
+                                 const QString &path,
+                                 ExportFormat format)
+{
+    m_last_error.clear();
+
+    if (format != PNG && format != JPG)
+    {
+        Q_ASSERT(false);
+        m_last_error = QStringLiteral("Unsupported export format");
+        return false;
+    }
+
+    if (page_index < 0 || page_index >= m_document.pageCount())
+    {
+        m_last_error = QStringLiteral("No such page");
+        return false;
+    }
 
     if (path.trimmed().isEmpty())
     {
@@ -302,6 +304,7 @@ DocumentExporter::exportSingleImage(const ScannedPage &page,
         return false;
     }
 
+    const ScannedPage &page = m_document.page(page_index);
     const QImage image = page.processedImage();
     if (image.isNull())
     {
@@ -310,17 +313,15 @@ DocumentExporter::exportSingleImage(const ScannedPage &page,
     }
 
     QString fmt = formatNameForExport(format);
-    if (fmt.isEmpty())
-    {
-        m_last_error = QStringLiteral("Unsupported export format");
-        return false;
-    }
-
     const QString suffix = lowerSuffix(path);
     if (!suffix.isEmpty())
         fmt = suffix;
 
-    return exportImage(image, path, fmt, page.sourceName(), page.scanTime());
+    if (!exportImage(image, path, fmt, page))
+        return false;
+
+    m_written_files << path;
+    return true;
 }
 
 QString
@@ -329,18 +330,96 @@ DocumentExporter::lastError() const
     return m_last_error;
 }
 
+QString
+DocumentExporter::pagedFileName(const QString &base_path,
+                                int page_index_0,
+                                const QString &suffix) const
+{
+    const QFileInfo info(base_path);
+
+    QString base = info.completeBaseName();
+    if (base.isEmpty())
+        base = QStringLiteral("scan");
+
+    const int digits = m_document.pageCount() >= 1000 ? 4 : 3;
+    const QString page_text = QStringLiteral("%1").arg(page_index_0 + 1, digits, 10, QLatin1Char('0'));
+
+    return QDir(info.absolutePath()).filePath(
+        QStringLiteral("%1_%2.%3").arg(base, page_text, suffix));
+}
+
+QStringList
+DocumentExporter::plannedFiles(const QString &base_path,
+                               ExportFormat format,
+                               const QList<int> &page_indexes) const
+{
+    QStringList paths;
+    const QString suffix = formatNameForExport(format);
+    if (suffix.isEmpty())
+        return paths;
+
+    for (int index : page_indexes)
+        paths << pagedFileName(base_path, index, suffix);
+
+    return paths;
+}
+
+QStringList
+DocumentExporter::writtenFiles() const
+{
+    return m_written_files;
+}
+
 bool
-DocumentExporter::exportToPDF(const Document &doc, const QString &path)
+DocumentExporter::exportPagesAsImages(const QString &base_path,
+                                      ExportFormat format,
+                                      const QList<int> &page_indexes)
 {
     m_last_error.clear();
+    m_written_files.clear();
 
-    if (doc.pageCount() <= 0)
+    QList<int> valid;
+    for (int index : page_indexes)
+    {
+        if (index >= 0 && index < m_document.pageCount())
+            valid << index;
+    }
+
+    if (valid.isEmpty())
     {
         m_last_error = QStringLiteral("No pages to export");
         return false;
     }
 
-    const ScannedPage &first_page = doc.page(0);
+    const QStringList targets = plannedFiles(base_path, format, valid);
+    if (targets.size() != valid.size())
+    {
+        Q_ASSERT(false);
+        m_last_error = QStringLiteral("Unsupported export format");
+        return false;
+    }
+
+    for (int i = 0; i < valid.size(); ++i)
+    {
+        if (!writePageImage(valid.at(i), targets.at(i), format))
+            return false;
+    }
+
+    return true;
+}
+
+bool
+DocumentExporter::exportToPDF(const QString &path)
+{
+    m_last_error.clear();
+
+    if (m_document.pageCount() <= 0)
+    {
+        m_last_error = QStringLiteral("No pages to export");
+        return false;
+    }
+
+    const ScannedPage &first_page = m_document.page(0);
     const QImage first_image = first_page.processedImage();
     if (first_image.isNull())
     {
@@ -367,7 +446,7 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
     tmp.close();
 
     QPdfWriter writer(tmp_path);
-    const QString creator = QStringLiteral("%1 (%2)").arg(doc.creatorProgram(), doc.creatorAuthor());
+    const QString creator = QStringLiteral("%1 (%2)").arg(m_document.creatorProgram(), m_document.creatorAuthor());
     writer.setCreator(creator);
     writer.setTitle(out_info.completeBaseName());
 
@@ -392,9 +471,9 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
     }
 
     bool first = true;
-    for (int i = 0; i < doc.pageCount(); i++)
+    for (int i = 0; i < m_document.pageCount(); i++)
     {
-        const ScannedPage &page = doc.page(i);
+        const ScannedPage &page = m_document.page(i);
         const QImage image = first ? first_image : page.processedImage();
         if (image.isNull())
         {
@@ -442,7 +521,7 @@ DocumentExporter::exportToPDF(const Document &doc, const QString &path)
 #ifdef HAVE_QPDF
     {
         QString qpdf_err;
-        const bool ok = injectPdfMetadataWithQpdf(doc, tmp_path, path, out_info.completeBaseName(), qpdf_err);
+        const bool ok = injectPdfMetadataWithQpdf(m_document, tmp_path, path, out_info.completeBaseName(), qpdf_err);
         if (ok)
         {
             QFile::remove(tmp_path);
@@ -482,8 +561,7 @@ bool
 DocumentExporter::exportImage(const QImage &image,
                              const QString &path,
                              const QString &format,
-                             const QString &scanner_name,
-                             const QDateTime &scan_time)
+                             const ScannedPage &page)
 {
     m_last_error.clear();
 
@@ -507,11 +585,11 @@ DocumentExporter::exportImage(const QImage &image,
     }
 
     QImageWriter writer(path, fmt);
-    writer.setText(QStringLiteral("Software"), QStringLiteral("QScan"));
-    if (!scanner_name.isEmpty())
-        writer.setText(QStringLiteral("Scanner"), scanner_name);
-    if (scan_time.isValid())
-        writer.setText(QStringLiteral("ScanTime"), scan_time.toString(Qt::ISODate));
+    writer.setText(QStringLiteral("Software"), m_document.creatorProgram());
+    if (!page.sourceName().isEmpty())
+        writer.setText(QStringLiteral("Scanner"), page.sourceName());
+    if (page.scanTime().isValid())
+        writer.setText(QStringLiteral("ScanTime"), page.scanTime().toString(Qt::ISODate));
 
     if (!writer.write(image))
     {
@@ -523,17 +601,16 @@ DocumentExporter::exportImage(const QImage &image,
 }
 
 bool
-DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
+DocumentExporter::exportToTIFF(const QString &path)
 {
     m_last_error.clear();
 
 #ifndef HAVE_TIFF
-    Q_UNUSED(doc);
     Q_UNUSED(path);
-    m_last_error = QStringLiteral("TIFF export not available in this build");
+    m_last_error = QStringLiteral("TIFF export is not available in this version");
     return false;
 #else
-    if (doc.pageCount() <= 0)
+    if (m_document.pageCount() <= 0)
     {
         m_last_error = QStringLiteral("No pages to export");
         return false;
@@ -554,9 +631,9 @@ DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
         return false;
     }
 
-    for (int i = 0; i < doc.pageCount(); ++i)
+    for (int i = 0; i < m_document.pageCount(); ++i)
     {
-        const ScannedPage &page = doc.page(i);
+        const ScannedPage &page = m_document.page(i);
         const QImage source = page.processedImage();
         if (source.isNull())
         {
@@ -593,7 +670,7 @@ DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
         TIFFSetField(tiff_file, TIFFTAG_COMPRESSION, COMPRESSION_LZW);
         TIFFSetField(tiff_file, TIFFTAG_SOFTWARE, "QScan");
         TIFFSetField(tiff_file, TIFFTAG_SUBFILETYPE, 0);
-        TIFFSetField(tiff_file, TIFFTAG_PAGENUMBER, (uint16_t)i, (uint16_t)doc.pageCount());
+        TIFFSetField(tiff_file, TIFFTAG_PAGENUMBER, (uint16_t)i, (uint16_t)m_document.pageCount());
 
         if (dpi > 0)
         {
@@ -627,7 +704,7 @@ DocumentExporter::exportToTIFF(const Document &doc, const QString &path)
             }
         }
 
-        if (i + 1 < doc.pageCount())
+        if (i + 1 < m_document.pageCount())
             TIFFWriteDirectory(tiff_file);
     }
 

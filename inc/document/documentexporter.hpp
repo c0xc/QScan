@@ -22,6 +22,7 @@
 #define DOCUMENT_DOCUMENTEXPORTER_HPP
 
 #include <QString>
+#include <QStringList>
 
 #include "document/document.hpp"
 #include "document/scannedpage.hpp"
@@ -45,57 +46,69 @@ public:
         TIFF
     };
 
-    DocumentExporter();
+    //Keeps a reference; the document must outlive the exporter
+    DocumentExporter(const Document &document);
 
-    /**
-     * Export a multi-page document.
-     * For PDF: creates multi-page PDF
-     * For JPG/PNG: creates multiple files with page numbers
-     */
+    //PDF and TIFF
     bool
-    exportDocument(const Document &doc,
-                   const QString &path,
+    exportDocument(const QString &path,
                    ExportFormat format);
 
-    /**
-     * Export a single image.
-     */
+    //JPG and PNG
     bool
-    exportSingleImage(const ScannedPage &page,
+    exportSingleImage(int page_index,
                       const QString &path,
                       ExportFormat format);
 
-    /**
-     * Get last error message.
-     */
+    //JPG and PNG, one file per page index
+    bool
+    exportPagesAsImages(const QString &base_path,
+                        ExportFormat format,
+                        const QList<int> &page_indexes);
+
+    //Paths this exporter wrote; empty before the first success
+    QStringList
+    writtenFiles() const;
+
+    //Paths exportPagesAsImages would write; nothing is written
+    QStringList
+    plannedFiles(const QString &base_path,
+                 ExportFormat format,
+                 const QList<int> &page_indexes) const;
+
+    //Why the last call failed; empty after success
     QString
     lastError() const;
 
 private:
 
+    const Document &m_document;
     QString m_last_error;
+    QStringList m_written_files;
 
-    /**
-     * Export document to PDF using QPdfWriter.
-     */
     bool
-    exportToPDF(const Document &doc, const QString &path);
+    exportToPDF(const QString &path);
 
-    /**
-     * Export document to multi-page TIFF using libtiff (if available).
-     */
     bool
-    exportToTIFF(const Document &doc, const QString &path);
+    exportToTIFF(const QString &path);
 
-    /**
-     * Export image with metadata.
-     */
+    //Writes image; reads scanner name and scan time from page
     bool
     exportImage(const QImage &image,
                 const QString &path,
                 const QString &format,
-                const QString &scanner_name,
-                const QDateTime &scan_time);
+                const ScannedPage &page);
+
+    bool
+    writePageImage(int page_index,
+                   const QString &path,
+                   ExportFormat format);
+
+    //Returns <base>_NNN.<suffix> for the given page index.
+    QString
+    pagedFileName(const QString &base_path,
+                  int page_index_0,
+                  const QString &suffix) const;
 
 };
 

@@ -66,7 +66,7 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
 
 #if !defined(QSCAN_HAVE_QTPDF)
     Q_UNUSED(path);
-    error_out = QStringLiteral("PDF import is not available in this build");
+    error_out = QStringLiteral("PDF import is not available in this version");
     return false;
 #else
     QPdfDocument pdf;
@@ -84,8 +84,6 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
         return false;
     }
 
-    const QFileInfo fi(path);
-
     for (int page_index = 0; page_index < page_count; ++page_index)
     {
         const QSizeF points = pdf.pagePointSize(page_index);
@@ -101,10 +99,9 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
 
         ScannedPage page(image);
         page.setScanTime(QDateTime::currentDateTime());
-        page.setScanResolutionDpi(dpi);
         page.setEffectiveResolutionDpi(dpi);
-        page.setSourceName(fi.fileName());
-        page.setBackendKind(QStringLiteral("PDF"));
+        page.setSourceDescription(QStringLiteral("PDF: %1, page %2")
+            .arg(QFileInfo(path).absoluteFilePath()).arg(page_index + 1));
 
         const QSizeF mm = mmSizeFromPoints(points);
         page.setScanAreaMm(mm);
