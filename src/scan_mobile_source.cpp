@@ -122,7 +122,19 @@ MobileSource::toServiceUrl(const QString &raw, const QString &scheme)
 void
 MobileSource::SoapResponse::setTransportFault(bool timed_out)
 {
-    if (isOk() || !fault.reason.isEmpty())
+    if (isOk())
+        return;
+
+    //HTTP status decides the category; a server-provided SOAP code wins
+    if (fault.code.isEmpty())
+    {
+        if (http_status == 429)
+            fault.code = QStringLiteral("RATE_LIMIT_EXCEEDED");
+        else if (http_status >= 500)
+            fault.code = QStringLiteral("SERVICE_UNAVAILABLE");
+    }
+
+    if (!fault.reason.isEmpty())
         return;
 
     if (http_status >= 400)
@@ -176,7 +188,8 @@ MobileSource::MobileSource(const QString &device_identifier,
     m_capabilities.supports_auto_feed = false;
     m_capabilities.supports_scan_settings = false;
 
-    //TODO back off heartbeat retries while the service is down (5 s -> 60 s)
+    //Single-shot: the reply handler schedules the next beat, so beats cannot overlap
+    m_heartbeat_timer->setSingleShot(true);
     m_heartbeat_timer->setInterval(5000);
     connect(m_heartbeat_timer, &QTimer::timeout, this, &MobileSource::onHeartbeatTimer);
 
@@ -540,6 +553,42 @@ MobileSource::applyFault(const SoapFaultInfo &fault)
 {
     m_last_fault_code = fault.code.trimmed();
     m_last_fault_message = sanitizeServerText(fault.reason);
+}
+
+bool
+MobileSource::isTemporarilyUnavailable() const
+{
+    if (m_service_ok || m_last_fault_code.isEmpty())
+        return false;
+
+    //Server is up but refusing this client
+    if (m_last_fault_code == QStringLiteral("RATE_LIMIT_EXCEEDED"))
+        return true;
+
+    //Service or its network path is not available
+    return m_last_fault_code == QStringLiteral("SERVICE_UNAVAILABLE")
+        || m_last_fault_code == QStringLiteral("SERVICE_UNREACHABLE")
+        || m_last_fault_code == QStringLiteral("SERVICE_TIMEOUT")
+        || m_last_fault_code == QStringLiteral("TRANSPORT_ERROR");
+}
+
+void
+MobileSource::handleServiceFailure(const SoapResponse &response)
+{
+    applyFault(response.fault);
+    m_service_ok = false;
+
+    //Dependent state ends with the source, in the path that noticed the loss
+    if (m_is_scanning)
+    {
+        m_is_scanning = false;
+        m_pending_scan_id.clear();
+        emit scanCanceled();
+    }
+    if (m_live_preview_active)
+        setPreviewActive(false);
+
+    emit sessionStateChanged();
 }
 
 void
@@ -1100,6 +1149,7 @@ MobileSource::postCreateSession(const std::function<void(bool)> &done)
             if (!response.isOk())
             {
                 applyFault(response.fault);
+                m_service_ok = false;
                 if (m_last_fault_code == QStringLiteral("ACCOUNT_LOCKED"))
                     m_account_info.locked = true;
                 emit accountStateChanged();
@@ -1118,9 +1168,9 @@ MobileSource::postCreateSession(const std::function<void(bool)> &done)
 
             Debug(QS("Mobile session created: <%s>", CSTR(info.session_id)));
             m_service_ok = true;
+            clearFault();
             applySessionInfo(info);
             connectWebSocket();
-            refreshSessionState();
             emit scanStatusMessage(tr("Session ready. Scan the QR code with your phone."));
             done(true);
         },
@@ -1167,7 +1217,6 @@ MobileSource::onWebSocketConnected()
     if (!hasActiveSession())
         return;
 
-    m_service_ok = true;
     Debug(QS("Mobile control channel connected"));
 
     QJsonObject auth;
@@ -1584,10 +1633,7 @@ MobileSource::onHeartbeatTimer()
 
             if (!response.isOk())
             {
-                applyFault(response.fault);
-                m_service_ok = false;
-                setPreviewActive(false);
-                emit sessionStateChanged();
+                handleServiceFailure(response);
                 if (m_last_fault_code == QStringLiteral("ACCOUNT_LOCKED") || m_last_fault_code == QStringLiteral("SESSION_EXPIRED"))
                 {
                     m_account_info.locked = (m_last_fault_code == QStringLiteral("ACCOUNT_LOCKED"));
@@ -1595,10 +1641,18 @@ MobileSource::onHeartbeatTimer()
                     emit scanError(m_last_fault_message.isEmpty() ? tr("Mobile session expired.") : m_last_fault_message);
                     emit accountStateChanged();
                 }
+                if (hasActiveSession())
+                {
+                    const int next = qMin(m_heartbeat_timer->interval() * 2, 60000);
+                    m_heartbeat_timer->setInterval(next);
+                    m_heartbeat_timer->start();
+                }
                 return;
             }
 
             m_service_ok = true;
+            clearFault();
+            m_heartbeat_timer->setInterval(5000);
             connectWebSocket();   //retry the control channel if it dropped
 
             const QString expires_text = findSoapText(response.body, QStringLiteral("ExpiresAt"));
@@ -1607,7 +1661,8 @@ MobileSource::onHeartbeatTimer()
             updateSessionRuntime(&m_session_info, response.body);
             setPreviewActive(m_session_info.preview_active);
             emit sessionStateChanged();
-            refreshSessionState();
+            if (hasActiveSession())
+                m_heartbeat_timer->start();
         },
         8000);
 }
@@ -1794,7 +1849,10 @@ MobileSource::updateHeartbeatState()
     if (should_run)
     {
         if (!m_heartbeat_timer->isActive())
+        {
+            m_heartbeat_timer->setInterval(5000);
             m_heartbeat_timer->start();
+        }
         m_heartbeat_active = true;
         return;
     }

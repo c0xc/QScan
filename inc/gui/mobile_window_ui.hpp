@@ -94,6 +94,10 @@ private:
     static QPixmap
     qrPlaceholderPixmap();
 
+    //Neutral dashed frame while the service is temporarily unavailable
+    static QPixmap
+    qrBusyPixmap();
+
     //Draws the frame at THUMBNAIL_SIDE, optionally with the error cross
     static QPixmap
     framePixmap(const QColor &edge, bool crossed);

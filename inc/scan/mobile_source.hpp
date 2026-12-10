@@ -159,6 +159,12 @@ public:
     bool
     isServiceReachable() const;
 
+    //isTemporarilyUnavailable() -> bool
+    //Last service answer was a temporary refusal or loss
+    //False for account, session and auth faults
+    bool
+    isTemporarilyUnavailable() const;
+
     QString
     backendUrl() const;
 
@@ -414,6 +420,11 @@ private:
 
     void
     applyFault(const SoapFaultInfo &fault);
+
+    //handleServiceFailure(response) -> void
+    //Applies response fault and leaves scan and preview stopped
+    void
+    handleServiceFailure(const SoapResponse &response);
 
     void
     loadAccountState();

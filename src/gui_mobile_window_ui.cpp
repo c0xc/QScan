@@ -58,6 +58,19 @@ MobileSessionWidget::qrPlaceholderPixmap()
 }
 
 QPixmap
+MobileSessionWidget::qrBusyPixmap()
+{
+    QPixmap pixmap(THUMBNAIL_SIDE, THUMBNAIL_SIDE);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor(160, 110, 30), 3, Qt::DashLine));
+    painter.drawRoundedRect(4, 4, THUMBNAIL_SIDE - 9, THUMBNAIL_SIDE - 9, 10, 10);
+    return pixmap;
+}
+
+QPixmap
 MobileSessionWidget::framePixmap(const QColor &edge, bool crossed)
 {
     QPixmap pixmap(THUMBNAIL_SIDE, THUMBNAIL_SIDE);
@@ -134,6 +147,21 @@ MobileSessionWidget::refresh()
 {
     const MobileSource::SessionInfo session = m_source->sessionInfo();
 
+    if (m_source->isTemporarilyUnavailable())
+    {
+        m_camera_frame = QImage();
+        m_qr_label->setText(QString());
+        m_qr_label->setPixmap(qrBusyPixmap());
+        m_status_label->setText(session.isValid()
+            ? tr("Temporarily unavailable.\nRetrying automatically.")
+            : tr("Temporarily unavailable.\nTry again shortly."));
+        m_status_label->setStyleSheet(QStringLiteral("color:#a06000; font-weight:bold;"));
+        m_pair_button->setVisible(!session.isValid());
+        m_pair_button->setEnabled(true);
+        emit stateChanged();
+        return;
+    }
+
     if (!session.isValid())
     {
         m_camera_frame = QImage();
@@ -193,6 +221,9 @@ MobileSessionWidget::onPreviewFrameReady(const QImage &image)
     if (image.isNull() || !m_source->isMobileConnected())
         return;
 
+    if (m_source->isTemporarilyUnavailable())
+        return;
+
     if (m_thumbnail_timer.isValid()
         && m_thumbnail_timer.elapsed() < THUMBNAIL_REFRESH_MS)
         return;
@@ -213,7 +244,7 @@ MobileSessionWidget::statusText() const
         return tr("Phone not paired");
 
     if (!m_source->isServiceReachable())
-        return tr("Service unreachable");
+        return tr("Service unavailable");
 
     if (session.mobile_connected)
         return tr("Phone connected");
@@ -243,7 +274,7 @@ MobileSessionWidget::onSessionCreateFinished(bool ok)
 {
     refresh();
 
-    if (!ok)
+    if (!ok && !m_source->isTemporarilyUnavailable())
     {
         const QString message = m_source->lastFaultMessage().trimmed();
         m_status_label->setText(message.isEmpty() ? tr("Pairing failed") : message);
