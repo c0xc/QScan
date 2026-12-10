@@ -34,6 +34,7 @@
 #include "gui/scannerselector.hpp"
 
 #include "core/classlogger.hpp"
+#include "version.hpp"
 
 #define PROGRAM "QScan"
 
