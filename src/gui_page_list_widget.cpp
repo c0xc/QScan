@@ -345,10 +345,13 @@ PageListWidget::tryHandleInternalPageDrop(const QPoint &pos, const QList<int> &r
 
     QList<int> sorted = rows;
     std::sort(sorted.begin(), sorted.end());
+
+    //Ids outlive the move, rows do not
+    const QList<quint64> ids = pageIds(sorted);
+
     m_document->movePages(sorted, view->insertionRow(pos));
 
-    //Ids outlive the move, rows do not; the moved block stays selected
-    const QList<quint64> ids = pageIds(sorted);
+    //The moved block stays selected
     const QList<int> moved_rows = pageRowsForIds(ids);
 
     int current = moved_rows.isEmpty() ? -1 : moved_rows.first();

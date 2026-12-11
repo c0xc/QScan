@@ -99,6 +99,15 @@ Document::movePages(const QList<int> &rows, int target)
 {
     QList<int> from = rows;
     std::sort(from.begin(), from.end());
+    if (from.isEmpty())
+        return;
+
+    //Already a contiguous block landing at its own first row: nothing to do
+    bool in_place = (target == from.first());
+    for (int i = 1; in_place && i < from.size(); ++i)
+        in_place = (from.at(i) == from.first() + i);
+    if (in_place)
+        return;
 
     QList<ScannedPage> moving;
     for (int i = from.size() - 1; i >= 0; --i)
