@@ -136,6 +136,20 @@ public:
                       : m_owner(owner),
                         m_eager(eager) {}
 
+    //indicatorAboveRow() -> the drop indicator is on the top edge of the row
+    bool
+    indicatorAboveRow() const
+    {
+        return dropIndicatorPosition() == AboveItem;
+    }
+
+    //indicatorBelowRow() -> the drop indicator is on the bottom edge of the row
+    bool
+    indicatorBelowRow() const
+    {
+        return dropIndicatorPosition() == BelowItem;
+    }
+
 protected:
 
     void
@@ -198,7 +212,7 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     {
         QDropEvent *drop = static_cast<QDropEvent*>(event);
 
-        //Page drags belong to the view, which draws the reorder indicator
+        //Page drags are handled by the view
         if (isPageDrag(drop->mimeData()))
             return QWidget::eventFilter(obj, event);
 
@@ -259,7 +273,20 @@ PageListWidget::tryHandleInternalPageDrop(QDropEvent *drop, int from)
     pos = drop->pos();
 #endif
 
-    const int insert_row = insertionRowForPosition(pos);
+    //The indicator is only set for drags the view tracked itself
+    PageDragListWidget *view = static_cast<PageDragListWidget *>(m_list);
+    int insert_row = -1;
+    if (QListWidgetItem *item = m_list->itemAt(pos))
+    {
+        const int hover_row = m_list->row(item);
+        if (view->indicatorAboveRow())
+            insert_row = hover_row;
+        else if (view->indicatorBelowRow())
+            insert_row = hover_row + 1;
+    }
+    if (insert_row < 0)
+        insert_row = insertionRowForPosition(pos);
+
     int to = insert_row;
     if (insert_row > from)
         to -= 1;

@@ -66,7 +66,7 @@ public:
     setScanParameters(const ScanParameters &params);
 
     void
-    setSettingsDeviceName(const QString &device_name);
+    setSettingsDeviceName(const QString &device_name, const QString &description);
 
     int
     brightnessAdjustment() const;
@@ -152,6 +152,7 @@ private:
     QLabel *m_contrast_value_label;
     QPushButton *m_adjustments_reset_button;
     QString m_settings_device_name;
+    QString m_settings_device_description;
     bool m_advanced_visible;
 
     //Image Processing
@@ -196,6 +197,15 @@ private:
 
     void
     loadAdjustmentSettings();
+
+    //deviceSetting(group, name, default) -> stored value for this scanner,
+    //looked up by device identity first and by the raw device name second
+    QVariant
+    deviceSetting(const char *group, const char *name, const QVariant &default_value = QVariant()) const;
+
+    //setDeviceSetting(group, name, value) -> stores under this scanner's identity
+    void
+    setDeviceSetting(const char *group, const char *name, const QVariant &value) const;
 
     void
     updateAdjustmentLabels();

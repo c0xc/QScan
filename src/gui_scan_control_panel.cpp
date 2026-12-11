@@ -31,6 +31,7 @@
 #include "core/profilesettings.hpp"
 #include "gui/scancontrolpanel.hpp"
 #include "scan/document_size.hpp"
+#include "scan/scan_device_info.hpp"
 
 namespace
 {
@@ -45,16 +46,28 @@ clampAdjustmentValue(int value)
 constexpr int PageSizeNameRole = Qt::UserRole + 1;
 
 static QString
-deviceSettingsKey(const QString &device_name, const char *group, const char *name)
+settingsKeyFor(const QString &identity, const char *group, const char *name)
 {
-    if (device_name.trimmed().isEmpty())
+    if (identity.trimmed().isEmpty())
         return QString();
 
-    const QByteArray hash = QCryptographicHash::hash(device_name.toUtf8(), QCryptographicHash::Sha1).toHex();
+    const QByteArray hash = QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha1).toHex();
     return QStringLiteral("%1.%2.%3")
         .arg(QString::fromLatin1(group))
         .arg(QString::fromLatin1(hash))
         .arg(QString::fromLatin1(name));
+}
+
+static QString
+deviceSettingsKey(const QString &device_name, const QString &description, const char *group, const char *name)
+{
+    return settingsKeyFor(deviceIdentity(device_name, description), group, name);
+}
+
+static QString
+legacyDeviceSettingsKey(const QString &device_name, const char *group, const char *name)
+{
+    return settingsKeyFor(device_name, group, name);
 }
 
 } //namespace
@@ -281,12 +294,14 @@ ScanControlPanel::setScanParameters(const ScanParameters &params)
 }
 
 void
-ScanControlPanel::setSettingsDeviceName(const QString &device_name)
+ScanControlPanel::setSettingsDeviceName(const QString &device_name, const QString &description)
 {
-    if (m_settings_device_name == device_name)
+    if (m_settings_device_name == device_name
+        && m_settings_device_description == description)
         return;
 
     m_settings_device_name = device_name;
+    m_settings_device_description = description;
     loadAdjustmentSettings();
 }
 
@@ -755,16 +770,11 @@ ScanControlPanel::restorePageSizeSelection()
     QString selected_name;
     bool have_selected = false;
 
-    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
-    const QString key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "page_size");
-    if (settings && !key.isEmpty())
+    const QVariant saved = deviceSetting("scanner_scan", "page_size");
+    if (saved.isValid())
     {
-        const QVariant saved = settings->variant(key);
-        if (saved.isValid())
-        {
-            selected_name = saved.toString();
-            have_selected = true;
-        }
+        selected_name = saved.toString();
+        have_selected = true;
     }
 
     int index = have_selected ? pageSizeIndex(selected_name) : -1;
@@ -793,19 +803,8 @@ ScanControlPanel::pageSizeIndex(const QString &paper_name) const
 void
 ScanControlPanel::loadAdjustmentSettings()
 {
-    int brightness = 0;
-    int contrast = 0;
-
-    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
-    if (settings)
-    {
-        const QString brightness_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "brightness");
-        const QString contrast_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "contrast");
-        if (!brightness_key.isEmpty())
-            brightness = clampAdjustmentValue(settings->variant(brightness_key, 0).toInt());
-        if (!contrast_key.isEmpty())
-            contrast = clampAdjustmentValue(settings->variant(contrast_key, 0).toInt());
-    }
+    const int brightness = clampAdjustmentValue(deviceSetting("scanner_scan", "brightness", 0).toInt());
+    const int contrast = clampAdjustmentValue(deviceSetting("scanner_scan", "contrast", 0).toInt());
 
     {
         QSignalBlocker brightness_blocker(m_brightness_slider);
@@ -820,71 +819,75 @@ ScanControlPanel::loadAdjustmentSettings()
 void
 ScanControlPanel::restoreScanSettings()
 {
-    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
-    if (!settings)
+    if (m_settings_device_name.trimmed().isEmpty())
         return;
 
-    const QString res_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "resolution");
-    const QString color_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "color_mode");
-    const QString adf_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "adf");
-    const QString duplex_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "duplex");
+    const int saved_dpi = deviceSetting("scanner_scan", "resolution").toInt();
+    const int res_index = m_resolution_combo->findData(saved_dpi);
+    if (res_index >= 0)
+        m_resolution_combo->setCurrentIndex(res_index);
 
-    if (!res_key.isEmpty())
-    {
-        const int saved_dpi = settings->variant(res_key).toInt();
-        const int index = m_resolution_combo->findData(saved_dpi);
-        if (index >= 0)
-            m_resolution_combo->setCurrentIndex(index);
-    }
+    const QString saved_color = deviceSetting("scanner_scan", "color_mode").toString();
+    const int color_index = m_color_mode_combo->findText(saved_color);
+    if (color_index >= 0)
+        m_color_mode_combo->setCurrentIndex(color_index);
 
-    if (!color_key.isEmpty())
-    {
-        const QString saved_color = settings->variant(color_key).toString();
-        const int index = m_color_mode_combo->findText(saved_color);
-        if (index >= 0)
-            m_color_mode_combo->setCurrentIndex(index);
-    }
+    if (m_capabilities.supports_auto_feed)
+        m_adf_checkbox->setChecked(deviceSetting("scanner_scan", "adf", false).toBool());
 
-    if (m_capabilities.supports_auto_feed && !adf_key.isEmpty())
-        m_adf_checkbox->setChecked(settings->variant(adf_key, false).toBool());
-
-    if (m_capabilities.supports_duplex && !duplex_key.isEmpty())
-        m_duplex_checkbox->setChecked(settings->variant(duplex_key, false).toBool());
+    if (m_capabilities.supports_duplex)
+        m_duplex_checkbox->setChecked(deviceSetting("scanner_scan", "duplex", false).toBool());
 }
 
 void
 ScanControlPanel::saveScanSettings() const
 {
+    setDeviceSetting("scanner_scan", "resolution", m_resolution_combo->currentData().toInt());
+    setDeviceSetting("scanner_scan", "color_mode", m_color_mode_combo->currentText());
+    setDeviceSetting("scanner_scan", "adf", m_adf_checkbox->isChecked());
+    setDeviceSetting("scanner_scan", "duplex", m_duplex_checkbox->isChecked());
+    setDeviceSetting("scanner_scan", "page_size", m_page_size_combo->itemData(
+        m_page_size_combo->currentIndex(), PageSizeNameRole).toString());
+    setDeviceSetting("scanner_scan", "brightness", brightnessAdjustment());
+    setDeviceSetting("scanner_scan", "contrast", contrastAdjustment());
+
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    if (settings)
+        settings->save();
+}
+
+void
+ScanControlPanel::setDeviceSetting(const char *group, const char *name, const QVariant &value) const
+{
     ProfileSettings *settings = ProfileSettings::useDefaultProfile();
     if (!settings)
         return;
 
-    const QString res_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "resolution");
-    const QString color_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "color_mode");
-    const QString adf_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "adf");
-    const QString duplex_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "duplex");
-    const QString page_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "page_size");
-    const QString brightness_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "brightness");
-    const QString contrast_key = deviceSettingsKey(m_settings_device_name, "scanner_scan", "contrast");
-    if (res_key.isEmpty() || color_key.isEmpty() || adf_key.isEmpty() || duplex_key.isEmpty()
-        || page_key.isEmpty() || brightness_key.isEmpty() || contrast_key.isEmpty())
+    const QString key = deviceSettingsKey(m_settings_device_name, m_settings_device_description, group, name);
+    if (key.isEmpty())
         return;
 
-    settings->setVariant(res_key, m_resolution_combo->currentData().toInt());
-    settings->setVariant(color_key, m_color_mode_combo->currentText());
-    settings->setVariant(adf_key, m_adf_checkbox->isChecked());
-    settings->setVariant(duplex_key, m_duplex_checkbox->isChecked());
-    settings->setVariant(page_key, m_page_size_combo->itemData(
-        m_page_size_combo->currentIndex(), PageSizeNameRole).toString());
-    settings->setVariant(brightness_key, brightnessAdjustment());
-    settings->setVariant(contrast_key, contrastAdjustment());
-    settings->save();
+    settings->setVariant(key, value);
 }
 
 void
 ScanControlPanel::onScanSettingChanged()
 {
     saveScanSettings();
+}
+
+QVariant
+ScanControlPanel::deviceSetting(const char *group, const char *name, const QVariant &default_value) const
+{
+    ProfileSettings *settings = ProfileSettings::useDefaultProfile();
+    if (!settings)
+        return default_value;
+
+    QVariant value = settings->variant(deviceSettingsKey(m_settings_device_name, m_settings_device_description, group, name));
+    if (!value.isValid())
+        value = settings->variant(legacyDeviceSettingsKey(m_settings_device_name, group, name));
+
+    return value.isValid() ? value : default_value;
 }
 
 void

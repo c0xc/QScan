@@ -23,6 +23,7 @@
 
 //#include <QObject> //only needed for tr() of type strings
 #include <QString>
+#include <QUrl>
 
 enum class ScanDeviceType
 {
@@ -31,6 +32,43 @@ enum class ScanDeviceType
     CAMERA,
     MOBILE
 };
+
+//deviceIdentity(name, description) -> name without the parts that change
+//between runs: the airscan eN: index, an escl scheme, a libusb bus:addr
+inline QString
+deviceIdentity(const QString &name, const QString &description = QString())
+{
+    if (name.startsWith(QStringLiteral("airscan:")))
+    {
+        const int second = name.indexOf(':', name.indexOf(':') + 1);
+        if (second > 0)
+            return QStringLiteral("airscan:") + name.mid(second + 1);
+        return name;
+    }
+
+    if (name.startsWith(QStringLiteral("escl:")))
+    {
+        const QUrl url(name.mid(5));
+        if (!url.isValid() || url.host().isEmpty())
+            return name;
+
+        QString id = QStringLiteral("escl:") + url.host().toLower();
+        const int port = url.port(-1);
+        //http and https name one device here, so default ports are no port
+        if (port > 0 && port != 80 && port != 443)
+            id += QStringLiteral(":%1").arg(port);
+        return id + url.path();
+    }
+
+    if (name.contains(QStringLiteral(":libusb:")))
+    {
+        const QString model = description.trimmed();
+        if (!model.isEmpty())
+            return name.section(':', 0, 0) + QStringLiteral(":") + model;
+    }
+
+    return name;
+}
 
 struct ScanDeviceInfo
 {

@@ -68,6 +68,7 @@ private:
 
     ScanManager *m_scan_manager;
     QString m_selected_device;
+    QString m_selected_identity;
 
     //UI elements
     QListWidget *m_device_list;

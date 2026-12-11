@@ -282,7 +282,18 @@ public:
         QString error;
         QString job_url;
         Debug(QS("eSCL scan: creating ScanJob via <%s>", CSTR(scan_jobs.toString())));
-        if (!httpCreateScanJob(scan_jobs, scan_settings_xml, job_url, error, 15000))
+
+        int http_status = 0;
+        bool created = httpCreateScanJob(scan_jobs, scan_settings_xml, job_url, error, http_status, 15000);
+        if (!created && http_status == 503)
+        {
+            Debug(QS("eSCL scan: device busy, retrying once"));
+            QThread::msleep(1000);
+            error.clear();
+            created = httpCreateScanJob(scan_jobs, scan_settings_xml, job_url, error, http_status, 15000);
+        }
+
+        if (!created)
         {
             if (m_cancel_requested.load())
                 error_out = QString();
@@ -331,6 +342,11 @@ public:
                 httpDeleteJob(job_url);
                 return false;
             }
+
+            //Bitonal was requested as grayscale
+            if (mapColorModeToEscl(params.color_mode) == QStringLiteral("BlackAndWhite1")
+                && img.format() != QImage::Format_Mono)
+                img = img.convertToFormat(QImage::Format_Mono, Qt::ThresholdDither);
 
             if (res_used > 0)
             {
@@ -490,8 +506,11 @@ private:
     }
 
     bool
-    httpCreateScanJob(const QUrl &scan_jobs_url, const QByteArray &body, QString &job_url_out, QString &error_out, int timeout_ms)
+    httpCreateScanJob(const QUrl &scan_jobs_url, const QByteArray &body, QString &job_url_out, QString &error_out, int &http_status_out, int timeout_ms)
     {
+        //HTTP status of the reply; 0 when none arrived
+        http_status_out = 0;
+
         QNetworkAccessManager net;
         //POST ScanSettings XML to create a ScanJob
         QNetworkRequest req(scan_jobs_url);
@@ -598,9 +617,12 @@ private:
             const QVariant http_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
             const QVariant http_reason = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute);
             if (http_code.isValid())
+            {
+                http_status_out = http_code.toInt();
                 error_out = QStringLiteral("eSCL: missing job Location header (HTTP %1 %2)")
                     .arg(http_code.toInt())
                     .arg(http_reason.toString());
+            }
             else
                 error_out = QStringLiteral("eSCL: missing job Location header");
         }
@@ -615,10 +637,13 @@ private:
             const QVariant http_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
             const QVariant http_reason = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute);
             if (http_code.isValid())
+            {
+                http_status_out = http_code.toInt();
                 error_out = QStringLiteral("HTTP %1 %2 (%3)")
                     .arg(http_code.toInt())
                     .arg(http_reason.toString())
                     .arg(net_err);
+            }
             else
                 error_out = net_err;
         }
@@ -692,6 +717,11 @@ private:
         const QString color = params.color_mode.isEmpty() ? (m_default_color_mode.isEmpty() ? QStringLiteral("Color") : m_default_color_mode)
                                   : params.color_mode;
 
+        //Bitonal is rejected by devices that only offer jpeg, so it is requested
+        //as grayscale and reduced to 1-bit after decoding
+        const bool want_bitonal = mapColorModeToEscl(color) == QStringLiteral("BlackAndWhite1");
+        const QString requested_color = want_bitonal ? QStringLiteral("Grayscale8") : mapColorModeToEscl(color);
+
         w.writeTextElement(QStringLiteral("pwg:Version"), QStringLiteral("2.1"));
 
         QString doc_format;
@@ -710,7 +740,7 @@ private:
                 w.writeTextElement(QStringLiteral("scan:DocumentFormatExt"), doc_format);
         }
 
-        w.writeTextElement(QStringLiteral("scan:ColorMode"), mapColorModeToEscl(color));
+        w.writeTextElement(QStringLiteral("scan:ColorMode"), requested_color);
         w.writeTextElement(QStringLiteral("scan:XResolution"), QString::number(res));
         w.writeTextElement(QStringLiteral("scan:YResolution"), QString::number(res));
 

@@ -303,7 +303,8 @@ MainWindow::setupUi()
     m_control_panel = new ScanControlPanel(right_panel);
     right_layout->addWidget(m_control_panel, 1);
     if (m_scan_source)
-        m_control_panel->setSettingsDeviceName(m_scan_source->deviceName());
+        m_control_panel->setSettingsDeviceName(m_scan_source->deviceName(),
+                                              m_scan_source->deviceDescription());
     connect(m_control_panel, SIGNAL(rotateLeftRequested()),
         this, SLOT(onRotateLeftRequested()));
     connect(m_control_panel, SIGNAL(rotateRightRequested()),

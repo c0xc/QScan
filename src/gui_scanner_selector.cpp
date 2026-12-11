@@ -168,17 +168,8 @@ addHeaderItem(QListWidget *list, const QString &title)
 static bool
 esclSameEndpointIgnoreScheme(const QString &a, const QString &b)
 {
-    const QUrl ua(a);
-    const QUrl ub(b);
-    if (!ua.isValid() || !ub.isValid())
-        return false;
-
-    const int port_a = ua.port(-1);
-    const int port_b = ub.port(-1);
-    if (port_a != port_b)
-        return false;
-
-    return ua.host().compare(ub.host(), Qt::CaseInsensitive) == 0 && ua.path() == ub.path();
+    return deviceIdentity(QStringLiteral("escl:") + a)
+        == deviceIdentity(QStringLiteral("escl:") + b);
 }
 
 } //namespace
@@ -209,12 +200,15 @@ ScannerSelector::onDeviceSelectionChanged()
     if (item && (item->flags() & Qt::ItemIsSelectable) && !item->data(Qt::UserRole).toString().isEmpty())
     {
         m_selected_device = item->data(Qt::UserRole).toString();
+        m_selected_identity = deviceIdentity(m_selected_device,
+            item->data(Qt::UserRole + 2).toString());
         updateCapabilitiesDisplay();
         m_btn_ok->setEnabled(true);
     }
     else
     {
         m_selected_device.clear();
+        m_selected_identity.clear();
         m_btn_ok->setEnabled(false);
         m_capabilities_label->clear();
     }
@@ -229,6 +223,7 @@ ScannerSelector::commitSelection()
         if (settings)
         {
             settings->setVariant("last_used_device", m_selected_device);
+            settings->setVariant("last_used_device_identity", m_selected_identity);
             settings->save(); //TODO auto-commit
         }
     }
@@ -405,6 +400,7 @@ ScannerSelector::populateDeviceList()
             QListWidgetItem *item = new QListWidgetItem(QStringLiteral("%1 · %2").arg(tag, display));
             item->setData(Qt::UserRole, dev.name);
             item->setData(Qt::UserRole + 1, (int)dev.type);
+            item->setData(Qt::UserRole + 2, dev.description);
 
             if (is_escl)
                 item->setToolTip(tr("AirScan (eSCL)\nAddress: %1").arg(address));
@@ -434,6 +430,7 @@ ScannerSelector::populateDeviceList()
             QListWidgetItem *item = new QListWidgetItem(QStringLiteral("%1 · %2").arg(QStringLiteral("CAM"), display));
             item->setData(Qt::UserRole, dev.name);
             item->setData(Qt::UserRole + 1, (int)dev.type);
+            item->setData(Qt::UserRole + 2, dev.description);
             item->setIcon(iconForDeviceListItem(dev, style()));
 
             item->setToolTip(tr("Device: %1").arg(dev.name));
@@ -455,6 +452,7 @@ ScannerSelector::populateDeviceList()
             QListWidgetItem *item = new QListWidgetItem(dev.description);
             item->setData(Qt::UserRole, dev.name);
             item->setData(Qt::UserRole + 1, (int)dev.type);
+            item->setData(Qt::UserRole + 2, dev.description);
             item->setIcon(iconForDeviceListItem(dev, style()));
             item->setToolTip(tr("Mobile phone camera via AnyScan server.\nA QR code will be shown after selecting this device."));
 
@@ -491,15 +489,23 @@ ScannerSelector::restoreLastSelection()
     //Prefer the last used device if still present; fall back to first entry
     ProfileSettings *settings = ProfileSettings::useDefaultProfile();
     const QString last_used = settings ? settings->variant("last_used_device").toString() : QString();
+    const QString last_identity = settings ? settings->variant("last_used_device_identity").toString() : QString();
 
-    auto trySelectByName = [this](const QString &name) -> bool
+    auto trySelectByName = [this, &last_identity](const QString &name) -> bool
     {
         if (name.isEmpty())
             return false;
         for (int i = 0; i < m_device_list->count(); ++i)
         {
             QListWidgetItem *it = m_device_list->item(i);
-            if (it && it->data(Qt::UserRole).toString() == name)
+            if (!it)
+                continue;
+
+            const QString item_name = it->data(Qt::UserRole).toString();
+            const bool matches = last_identity.isEmpty()
+                ? deviceIdentity(item_name) == deviceIdentity(name)
+                : deviceIdentity(item_name, it->data(Qt::UserRole + 2).toString()) == last_identity;
+            if (matches)
             {
                 m_device_list->setCurrentRow(i);
                 onDeviceSelectionChanged();
@@ -734,7 +740,10 @@ ScannerSelector::onRemoveNetworkScannerClicked()
     //If last-used points at this device, clear it
     const QString last_used = settings->variant("last_used_device").toString();
     if (last_used == device_name)
+    {
         settings->setVariant("last_used_device", "");
+        settings->setVariant("last_used_device_identity", "");
+    }
 
     settings->save();
 
