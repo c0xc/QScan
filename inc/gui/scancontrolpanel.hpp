@@ -198,12 +198,10 @@ private:
     void
     loadAdjustmentSettings();
 
-    //deviceSetting(group, name, default) -> stored value for this scanner,
-    //looked up by device identity first and by the raw device name second
+    //stored value for this scanner, by device identity first, raw name second
     QVariant
     deviceSetting(const char *group, const char *name, const QVariant &default_value = QVariant()) const;
 
-    //setDeviceSetting(group, name, value) -> stores under this scanner's identity
     void
     setDeviceSetting(const char *group, const char *name, const QVariant &value) const;
 

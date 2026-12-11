@@ -33,8 +33,8 @@ enum class ScanDeviceType
     MOBILE
 };
 
-//deviceIdentity(name, description) -> name without the parts that change
-//between runs: the airscan eN: index, an escl scheme, a libusb bus:addr
+//name without the parts that change between runs: the airscan eN: index,
+//an escl scheme, a libusb bus:addr
 inline QString
 deviceIdentity(const QString &name, const QString &description = QString())
 {

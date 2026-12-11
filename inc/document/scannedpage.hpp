@@ -50,7 +50,7 @@ public:
 
     ScannedPage(const QImage &img);
 
-    //id() -> stable id, assigned once at creation
+    //stable id, assigned once at creation
     quint64
     id() const;
 

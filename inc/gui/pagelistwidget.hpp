@@ -77,24 +77,24 @@ public:
     void
     clearDragExportError();
 
-    //pageIds(indexes) -> stable ids of the given rows
+    //stable ids of the given rows
     QList<quint64>
     pageIds(const QList<int> &indexes) const;
 
-    //pageRowsForIds(ids) -> current rows for ids; missing ids dropped
+    //current rows for ids; missing ids dropped
     QList<int>
     pageRowsForIds(const QList<quint64> &ids) const;
 
-    //isPageDrag(mime) -> true when we started this drag
+    //true when we started this drag
     bool
     isPageDrag(const QMimeData *mime) const;
 
-    //pageIndexForDrag(mime) -> row of the dragged page, -1 when not a page drag
+    //row of the dragged page, -1 when not a page drag
     int
     pageIndexForDrag(const QMimeData *mime) const;
 
-    //moveSelectedPages(delta) -> shifts every selected page by delta rows,
-    //keeps the moved pages selected and the focused one current
+    //shifts every selected page by delta rows, keeps the moved pages selected
+    //and the focused one current
     void
     moveSelectedPages(int delta);
 
@@ -179,9 +179,6 @@ private:
 
     void
     reorderPage(int from, int to);
-
-    int
-    insertionRowForPosition(const QPoint &pos) const;
 
     QIcon
     decoratedThumbnailIcon(const ScannedPage &page) const;

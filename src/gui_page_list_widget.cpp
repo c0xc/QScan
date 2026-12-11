@@ -58,7 +58,7 @@ namespace {
 //outside file drop without relying on QDropEvent::source(), which can be null
 static const QString PAGE_DRAG_MIME = QStringLiteral("application/x-qscan-pages");
 
-//dragIdsBytes(ids) -> comma-separated page ids for the mime marker
+//comma-separated page ids for the mime marker
 static QByteArray
 dragIdsBytes(const QList<quint64> &ids)
 {
@@ -72,7 +72,7 @@ dragIdsBytes(const QList<quint64> &ids)
     return data;
 }
 
-//dragIdsFromBytes(data) -> ids parsed from the marker payload
+//ids parsed from the marker payload
 static QList<quint64>
 dragIdsFromBytes(const QByteArray &data)
 {
@@ -134,20 +134,31 @@ public:
     //eager: write drag files at drag start instead of on request
     PageDragListWidget(PageListWidget *owner, bool eager)
                       : m_owner(owner),
-                        m_eager(eager) {}
+                        m_eager(eager),
+                        m_drop_row(-1) {}
 
-    //indicatorAboveRow() -> the drop indicator is on the top edge of the row
-    bool
-    indicatorAboveRow() const
+    //row a dropped page belongs before, count() at the end
+    //One split rule feeds the drawn bar and the drop alike
+    int
+    insertionRow(const QPoint &pos) const
     {
-        return dropIndicatorPosition() == AboveItem;
+        QListWidgetItem *item = itemAt(pos);
+        if (!item)
+            return count();
+
+        const int row = this->row(item);
+        const QRect rect = visualItemRect(item);
+        return (pos.y() < rect.center().y()) ? row : row + 1;
     }
 
-    //indicatorBelowRow() -> the drop indicator is on the bottom edge of the row
-    bool
-    indicatorBelowRow() const
+    //draws the bar at row, -1 hides it
+    void
+    showDropRow(int row)
     {
-        return dropIndicatorPosition() == BelowItem;
+        if (m_drop_row == row)
+            return;
+        m_drop_row = row;
+        viewport()->update();
     }
 
 protected:
@@ -158,10 +169,30 @@ protected:
     void
     keyPressEvent(QKeyEvent *event) override;
 
+    //Draws the drop bar; the style's primitive is unreliable across themes
+    void
+    paintEvent(QPaintEvent *event) override
+    {
+        QListWidget::paintEvent(event);
+        if (m_drop_row < 0 || count() <= 0)
+            return;
+
+        const int last = count() - 1;
+        int y = (m_drop_row < count())
+            ? visualItemRect(item(m_drop_row)).top()
+            : visualItemRect(item(last)).bottom() + 1;
+        y = qBound(0, y, viewport()->height() - 1);
+
+        QPainter painter(viewport());
+        painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
+        painter.drawLine(0, y, viewport()->width(), y);
+    }
+
 private:
 
     PageListWidget *m_owner;
     bool m_eager;
+    int m_drop_row;
 };
 
 }
@@ -212,16 +243,38 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     {
         QDropEvent *drop = static_cast<QDropEvent*>(event);
 
-        //Page drags are handled by the view
-        if (isPageDrag(drop->mimeData()))
-            return QWidget::eventFilter(obj, event);
+        QPoint pos;
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
+        pos = drop->position().toPoint();
+#else
+        pos = drop->pos();
+#endif
 
-        if (drop->mimeData() && drop->mimeData()->hasUrls())
+        PageDragListWidget *list = static_cast<PageDragListWidget *>(m_list);
+
+        //We own the bar and the landing row; the view's machinery shows
+        //nothing here and answers to its own refusal rules
+        if (isPageDrag(drop->mimeData()))
         {
+            list->showDropRow(list->insertionRow(pos));
             drop->acceptProposedAction();
             return true;
         }
 
+        if (drop->mimeData() && drop->mimeData()->hasUrls())
+        {
+            list->showDropRow(list->insertionRow(pos));
+            drop->acceptProposedAction();
+            return true;
+        }
+
+        return QWidget::eventFilter(obj, event);
+    }
+
+    if (event->type() == QEvent::DragLeave)
+    {
+        PageDragListWidget *list = static_cast<PageDragListWidget *>(m_list);
+        list->showDropRow(-1);
         return QWidget::eventFilter(obj, event);
     }
 
@@ -273,19 +326,10 @@ PageListWidget::tryHandleInternalPageDrop(QDropEvent *drop, int from)
     pos = drop->pos();
 #endif
 
-    //The indicator is only set for drags the view tracked itself
+    //The bar and the drop share one row rule; clear the bar when the drag ends
     PageDragListWidget *view = static_cast<PageDragListWidget *>(m_list);
-    int insert_row = -1;
-    if (QListWidgetItem *item = m_list->itemAt(pos))
-    {
-        const int hover_row = m_list->row(item);
-        if (view->indicatorAboveRow())
-            insert_row = hover_row;
-        else if (view->indicatorBelowRow())
-            insert_row = hover_row + 1;
-    }
-    if (insert_row < 0)
-        insert_row = insertionRowForPosition(pos);
+    view->showDropRow(-1);
+    const int insert_row = view->insertionRow(pos);
 
     int to = insert_row;
     if (insert_row > from)
@@ -355,11 +399,10 @@ PageListWidget::tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos)
         return true;
     }
 
-    //Determine insertion index from drop position
-    int insert_at = m_document->pageCount();
-    if (QListWidgetItem *item = m_list->itemAt(pos))
-        insert_at = m_list->row(item);
-    insert_at = qBound(0, insert_at, m_document->pageCount());
+    //Same row rule as the drawn bar
+    PageDragListWidget *view = static_cast<PageDragListWidget *>(m_list);
+    view->showDropRow(-1);
+    const int insert_at = qBound(0, view->insertionRow(pos), m_document->pageCount());
 
     //Insert pages
     m_list->setUpdatesEnabled(false);
@@ -886,21 +929,6 @@ PageListWidget::reorderPage(int from, int to)
     emit pageSelected(to);
 }
 
-int
-PageListWidget::insertionRowForPosition(const QPoint &pos) const
-{
-    QListWidgetItem *item = m_list->itemAt(pos);
-    if (!item)
-        return m_list->count();
-
-    const int row = m_list->row(item);
-    const QRect rect = m_list->visualItemRect(item);
-    if (pos.y() < rect.center().y())
-        return row;
-
-    return row + 1;
-}
-
 void
 PageDragListWidget::startDrag(Qt::DropActions supported_actions)
 {
@@ -965,6 +993,7 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
         drag->setPixmap(first_item->icon().pixmap(120, 170));
 
     drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
+    showDropRow(-1);
 
     if (!m_eager)
     {
