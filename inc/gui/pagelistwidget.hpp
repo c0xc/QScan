@@ -93,6 +93,11 @@ public:
     int
     pageIndexForDrag(const QMimeData *mime) const;
 
+    //moveSelectedPages(delta) -> shifts every selected page by delta rows,
+    //keeps the moved pages selected and the focused one current
+    void
+    moveSelectedPages(int delta);
+
     void
     selectPageIndex(int index);
 

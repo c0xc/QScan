@@ -138,8 +138,6 @@ main(int argc, char *argv[])
     app.setOrganizationName("c0xc");
 
     app.setApplicationVersion(QString(PROGRAM_VERSION));
-    if (!QString(PROGRAM_VERSION).isEmpty())
-        app.setApplicationDisplayName(QString("%1 %2").arg(PROGRAM).arg(PROGRAM_VERSION));
 
     //Set a deterministic app/window icon
     //Many desktop environments use this for taskbar/dock icons

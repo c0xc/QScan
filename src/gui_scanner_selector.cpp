@@ -165,14 +165,6 @@ addHeaderItem(QListWidget *list, const QString &title)
     return hdr;
 }
 
-static QString
-lastUsedKeyForDevice(const QString &device_name)
-{
-    if (device_name.startsWith("escl:"))
-        return QStringLiteral("last_used_device_escl");
-    return QStringLiteral("last_used_device_sane");
-}
-
 static bool
 esclSameEndpointIgnoreScheme(const QString &a, const QString &b)
 {
@@ -236,7 +228,7 @@ ScannerSelector::commitSelection()
         ProfileSettings *settings = ProfileSettings::useDefaultProfile();
         if (settings)
         {
-            settings->setVariant(lastUsedKeyForDevice(m_selected_device), m_selected_device);
+            settings->setVariant("last_used_device", m_selected_device);
             settings->save(); //TODO auto-commit
         }
     }
@@ -496,10 +488,9 @@ ScannerSelector::populateDeviceList()
 void
 ScannerSelector::restoreLastSelection()
 {
-    //Prefer last-used sane/escl if available; fall back to first entry
+    //Prefer the last used device if still present; fall back to first entry
     ProfileSettings *settings = ProfileSettings::useDefaultProfile();
-    const QString last_sane = settings->variant("last_used_device_sane").toString();
-    const QString last_escl = settings->variant("last_used_device_escl").toString();
+    const QString last_used = settings ? settings->variant("last_used_device").toString() : QString();
 
     auto trySelectByName = [this](const QString &name) -> bool
     {
@@ -518,9 +509,7 @@ ScannerSelector::restoreLastSelection()
         return false;
     };
 
-    if (trySelectByName(last_sane))
-        return;
-    if (trySelectByName(last_escl))
+    if (trySelectByName(last_used))
         return;
 
     if (m_device_list->count() > 0)
@@ -743,9 +732,9 @@ ScannerSelector::onRemoveNetworkScannerClicked()
     settings->setVariant("network_scanners", out);
 
     //If last-used points at this device, clear it
-    const QString last_escl = settings->variant("last_used_device_escl").toString();
-    if (last_escl == device_name)
-        settings->setVariant("last_used_device_escl", "");
+    const QString last_used = settings->variant("last_used_device").toString();
+    if (last_used == device_name)
+        settings->setVariant("last_used_device", "");
 
     settings->save();
 

@@ -366,11 +366,13 @@ void
 MainWindow::createActions()
 {
     m_act_scan = new QAction(tr("&Scan"), this);
+    m_act_scan->setShortcut(QKeySequence(Qt::Key_F4));
     connect(m_act_scan, SIGNAL(triggered()),
             this, SLOT(onScanClicked()));
 
     m_act_preview = new QAction(tr("&Preview"), this);
     m_act_preview->setCheckable(true);
+    m_act_preview->setShortcut(QKeySequence(Qt::Key_F1));
     connect(m_act_preview, SIGNAL(triggered(bool)),
             this, SLOT(onPreviewToggled(bool)));
 
@@ -385,6 +387,7 @@ MainWindow::createActions()
     });
 
     m_act_save = new QAction(tr("&Save"), this);
+    m_act_save->setShortcut(QKeySequence(Qt::Key_F5));
     connect(m_act_save, SIGNAL(triggered()),
             this, SLOT(onSaveClicked()));
 

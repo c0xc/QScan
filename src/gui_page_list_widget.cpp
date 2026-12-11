@@ -31,6 +31,7 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -139,6 +140,9 @@ protected:
 
     void
     startDrag(Qt::DropActions supported_actions) override;
+
+    void
+    keyPressEvent(QKeyEvent *event) override;
 
 private:
 
@@ -943,6 +947,27 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
     }
 }
 
+//Shift+Up/Down moves pages; every other key keeps list behaviour
+void
+PageDragListWidget::keyPressEvent(QKeyEvent *event)
+{
+    if (event->modifiers() == Qt::ShiftModifier && event->key() == Qt::Key_Up)
+    {
+        m_owner->moveSelectedPages(-1);
+        event->accept();
+        return;
+    }
+
+    if (event->modifiers() == Qt::ShiftModifier && event->key() == Qt::Key_Down)
+    {
+        m_owner->moveSelectedPages(1);
+        event->accept();
+        return;
+    }
+
+    QListWidget::keyPressEvent(event);
+}
+
 PageDragMimeData::PageDragMimeData(PageListWidget *owner,
                                    const QList<quint64> &ids,
                                    const QMimeData *item_model_data)
@@ -1110,4 +1135,82 @@ PageListWidget::pageIndexForDrag(const QMimeData *mime) const
         return -1;
 
     return m_document->pageIndexForId(ids.first());
+}
+
+void
+PageListWidget::moveSelectedPages(int delta)
+{
+    if (!m_document || delta == 0 || m_document->pageCount() < 2)
+        return;
+
+    const int count = m_document->pageCount();
+    const int anchor_row = selectedPageIndex();
+
+    QList<int> rows = selectedPageIndices();
+    if (rows.isEmpty() && anchor_row >= 0)
+        rows << anchor_row;
+    if (rows.isEmpty())
+        return;
+
+    //Ids outlive the move, rows do not
+    const QList<quint64> ids = pageIds(rows);
+    const quint64 anchor_id = (anchor_row >= 0 && anchor_row < count)
+        ? m_document->page(anchor_row).id() : 0;
+
+    //One row per step, upwards ascending and downwards descending, so the
+    //pages still to move keep the rows taken here
+    m_ignore_document_reorder = true;
+    bool moved = false;
+    if (delta < 0)
+    {
+        for (int row : rows)
+        {
+            if (row - 1 < 0)
+                continue;
+            m_document->movePage(row, row - 1);
+            moved = true;
+        }
+    }
+    else
+    {
+        for (int i = rows.size() - 1; i >= 0; --i)
+        {
+            const int row = rows.at(i);
+            if (row + 1 >= count)
+                continue;
+            m_document->movePage(row, row + 1);
+            moved = true;
+        }
+    }
+    m_ignore_document_reorder = false;
+
+    if (!moved)
+        return;
+
+    refresh();
+
+    const QList<int> moved_rows = pageRowsForIds(ids);
+    if (moved_rows.isEmpty())
+        return;
+
+    const int anchor = m_document->pageIndexForId(anchor_id);
+    const int current = (anchor >= 0) ? anchor : moved_rows.last();
+
+    //refresh() restores rows by index, which the move invalidated
+    {
+        QSignalBlocker blocker(m_list);
+        m_list->clearSelection();
+        for (int row : moved_rows)
+        {
+            QListWidgetItem *item = m_list->item(row);
+            if (item)
+                item->setSelected(true);
+        }
+
+        m_list->setCurrentRow(current);
+        if (QListWidgetItem *item = m_list->item(current))
+            m_list->scrollToItem(item);
+    }
+
+    emit pageSelected(current);
 }
