@@ -50,6 +50,10 @@ public:
 
     ScannedPage(const QImage &img);
 
+    //id() -> stable id, assigned once at creation
+    quint64
+    id() const;
+
     void
     setAutoCropApplied(bool applied);
 
@@ -343,6 +347,7 @@ public:
 
 private:
 
+    quint64 m_id; //TODO uuid
     QImage m_image;
     QImage m_original_image;
     QPolygonF m_camera_document_corners;

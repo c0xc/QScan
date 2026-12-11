@@ -105,6 +105,16 @@ Document::page(int index) const
     return m_pages[index];
 }
 
+int
+Document::pageIndexForId(quint64 id) const
+{
+    for (int i = 0; i < m_pages.size(); ++i)
+        if (m_pages.at(i).id() == id)
+            return i;
+
+    return -1;
+}
+
 void
 Document::markPageModified(int index)
 {

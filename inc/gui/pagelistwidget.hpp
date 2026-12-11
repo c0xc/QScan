@@ -73,6 +73,26 @@ public:
     QString
     dragExportError() const;
 
+    //Drops the drag export error, so an aborted drag shows no stale message
+    void
+    clearDragExportError();
+
+    //pageIds(indexes) -> stable ids of the given rows
+    QList<quint64>
+    pageIds(const QList<int> &indexes) const;
+
+    //pageRowsForIds(ids) -> current rows for ids; missing ids dropped
+    QList<int>
+    pageRowsForIds(const QList<quint64> &ids) const;
+
+    //isPageDrag(mime) -> true when we started this drag
+    bool
+    isPageDrag(const QMimeData *mime) const;
+
+    //pageIndexForDrag(mime) -> row of the dragged page, -1 when not a page drag
+    int
+    pageIndexForDrag(const QMimeData *mime) const;
+
     void
     selectPageIndex(int index);
 
@@ -165,7 +185,7 @@ private:
     tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos);
 
     bool
-    tryHandleInternalPageDrop(QDropEvent *drop);
+    tryHandleInternalPageDrop(QDropEvent *drop, int from);
 
 };
 

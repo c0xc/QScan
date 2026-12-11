@@ -26,8 +26,16 @@
 #include "processing/blank_page_detector.hpp"
 #include "processing/page_renderer.hpp"
 
+static quint64
+nextPageId()
+{
+    static quint64 counter = 1;
+    return counter++;
+}
+
 ScannedPage::ScannedPage()
-           : m_rotation(0),
+           : m_id(nextPageId()),
+             m_rotation(0),
              m_crop_rect(0.0, 0.0, 1.0, 1.0),
                          m_crop_mode(CropOff),
              m_has_pending_crop(false),
@@ -56,8 +64,15 @@ ScannedPage::ScannedPage()
     m_scan_time = QDateTime::currentDateTime();
 }
 
+quint64
+ScannedPage::id() const
+{
+    return m_id;
+}
+
 ScannedPage::ScannedPage(const QImage &img)
-           : m_image(img),
+           : m_id(nextPageId()),
+             m_image(img),
              m_camera_document_confidence(0.0),
              m_rotation(0),
              m_crop_rect(0.0, 0.0, 1.0, 1.0),

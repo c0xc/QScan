@@ -53,6 +53,40 @@
 
 namespace {
 
+//Private mime marker on our own drags: distinguishes a page reorder from an
+//outside file drop without relying on QDropEvent::source(), which can be null
+static const QString PAGE_DRAG_MIME = QStringLiteral("application/x-qscan-pages");
+
+//dragIdsBytes(ids) -> comma-separated page ids for the mime marker
+static QByteArray
+dragIdsBytes(const QList<quint64> &ids)
+{
+    QByteArray data;
+    for (int i = 0; i < ids.size(); ++i)
+    {
+        if (i > 0)
+            data += ',';
+        data += QByteArray::number(ids.at(i));
+    }
+    return data;
+}
+
+//dragIdsFromBytes(data) -> ids parsed from the marker payload
+static QList<quint64>
+dragIdsFromBytes(const QByteArray &data)
+{
+    QList<quint64> ids;
+    const QList<QByteArray> parts = data.split(',');
+    for (const QByteArray &part : parts)
+    {
+        bool ok = false;
+        const quint64 id = part.toULongLong(&ok);
+        if (ok)
+            ids << id;
+    }
+    return ids;
+}
+
 //Drag mime data for page thumbnails
 //Advertises text/uri-list; page files are written only when a receiver asks
 class PageDragMimeData : public QMimeData
@@ -60,7 +94,7 @@ class PageDragMimeData : public QMimeData
 public:
 
     PageDragMimeData(PageListWidget *owner,
-                     const QList<int> &pages,
+                     const QList<quint64> &ids,
                      const QMimeData *item_model_data);
 
     QStringList
@@ -86,7 +120,7 @@ private:
     ensureFilesWritten() const;
 
     PageListWidget *m_owner;
-    QList<int> m_pages;
+    QList<quint64> m_ids;
     mutable bool m_files_written;
     mutable bool m_files_ok;
 };
@@ -160,8 +194,8 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     {
         QDropEvent *drop = static_cast<QDropEvent*>(event);
 
-        //Own page drags carry urls too; the view needs them for reordering
-        if (drop->source() == m_list)
+        //Page drags belong to the view, which draws the reorder indicator
+        if (isPageDrag(drop->mimeData()))
             return QWidget::eventFilter(obj, event);
 
         if (drop->mimeData() && drop->mimeData()->hasUrls())
@@ -176,9 +210,13 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     if (event->type() == QEvent::Drop)
     {
         QDropEvent *drop = static_cast<QDropEvent*>(event);
-        if (drop->source() == m_list && tryHandleInternalPageDrop(drop))
+
+        //A page drag is ours even when its row no longer resolves, so it must
+        //not reach the pdf importer, which would judge our exported files by suffix
+        if (isPageDrag(drop->mimeData()))
         {
-            drop->acceptProposedAction();
+            if (tryHandleInternalPageDrop(drop, pageIndexForDrag(drop->mimeData())))
+                drop->acceptProposedAction();
             return true;
         }
 
@@ -202,9 +240,12 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
 }
 
 bool
-PageListWidget::tryHandleInternalPageDrop(QDropEvent *drop)
+PageListWidget::tryHandleInternalPageDrop(QDropEvent *drop, int from)
 {
     if (!m_document)
+        return false;
+
+    if (from < 0 || from >= m_document->pageCount())
         return false;
 
     QPoint pos;
@@ -213,10 +254,6 @@ PageListWidget::tryHandleInternalPageDrop(QDropEvent *drop)
 #else
     pos = drop->pos();
 #endif
-
-    const int from = selectedPageIndex();
-    if (from < 0 || from >= m_document->pageCount())
-        return false;
 
     const int insert_row = insertionRowForPosition(pos);
     int to = insert_row;
@@ -838,6 +875,8 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
 {
     Q_UNUSED(supported_actions); //in-list drops reorder, outside drops copy
 
+    m_owner->clearDragExportError();
+
     const QModelIndexList indexes = selectionModel()->selectedRows();
     if (indexes.isEmpty())
         return;
@@ -845,6 +884,19 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
     QList<int> pages;
     for (const QModelIndex &index : indexes)
         pages << index.row();
+
+    //The grabbed page leads, so the marker resolves to it and not to the top
+    //of a multi-selection
+    const int anchor = currentRow();
+    const int anchor_pos = pages.indexOf(anchor);
+    if (anchor_pos > 0)
+        pages.move(anchor_pos, 0);
+    else if (anchor >= 0 && anchor_pos < 0)
+        pages.prepend(anchor);
+
+    const QList<quint64> ids = m_owner->pageIds(pages);
+    if (ids.isEmpty())
+        return;
 
     //Item model data keeps the page list accepting its own drags
     QScopedPointer<QMimeData> item_data(model()->mimeData(indexes));
@@ -864,6 +916,7 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
 
         QMimeData *plain = new QMimeData;
         plain->setUrls(urls);
+        plain->setData(PAGE_DRAG_MIME, dragIdsBytes(ids));
         const QStringList types = item_data->formats();
         for (const QString &type : types)
             plain->setData(type, item_data->data(type));
@@ -871,7 +924,7 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
     }
     else
     {
-        mime_data = new PageDragMimeData(m_owner, pages, item_data.data());
+        mime_data = new PageDragMimeData(m_owner, ids, item_data.data());
     }
 
     QDrag *drag = new QDrag(this);
@@ -891,10 +944,10 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
 }
 
 PageDragMimeData::PageDragMimeData(PageListWidget *owner,
-                                   const QList<int> &pages,
+                                   const QList<quint64> &ids,
                                    const QMimeData *item_model_data)
                   : m_owner(owner),
-                    m_pages(pages),
+                    m_ids(ids),
                     m_files_written(false),
                     m_files_ok(false)
 {
@@ -904,6 +957,8 @@ PageDragMimeData::PageDragMimeData(PageListWidget *owner,
     const QStringList types = item_model_data->formats();
     for (const QString &type : types)
         setData(type, item_model_data->data(type));
+
+    setData(PAGE_DRAG_MIME, dragIdsBytes(m_ids));
 }
 
 QStringList
@@ -950,7 +1005,8 @@ PageDragMimeData::ensureFilesWritten() const
     //A failed export is not retried per query
     m_files_written = true;
 
-    const QList<QUrl> urls = m_owner->writeDragExportFiles(m_pages);
+    const QList<int> rows = m_owner->pageRowsForIds(m_ids);
+    const QList<QUrl> urls = m_owner->writeDragExportFiles(rows);
     m_files_ok = !urls.isEmpty();
 
     if (m_files_ok)
@@ -996,4 +1052,62 @@ QString
 PageListWidget::dragExportError() const
 {
     return m_drag_export_error;
+}
+
+void
+PageListWidget::clearDragExportError()
+{
+    m_drag_export_error.clear();
+}
+
+QList<quint64>
+PageListWidget::pageIds(const QList<int> &indexes) const
+{
+    QList<quint64> ids;
+    if (!m_document)
+        return ids;
+
+    for (int index : indexes)
+    {
+        if (index >= 0 && index < m_document->pageCount())
+            ids << m_document->page(index).id();
+    }
+
+    return ids;
+}
+
+QList<int>
+PageListWidget::pageRowsForIds(const QList<quint64> &ids) const
+{
+    QList<int> rows;
+    if (!m_document)
+        return rows;
+
+    for (quint64 id : ids)
+    {
+        const int row = m_document->pageIndexForId(id);
+        if (row >= 0)
+            rows << row;
+    }
+
+    return rows;
+}
+
+bool
+PageListWidget::isPageDrag(const QMimeData *mime) const
+{
+    return mime && mime->hasFormat(PAGE_DRAG_MIME);
+}
+
+int
+PageListWidget::pageIndexForDrag(const QMimeData *mime) const
+{
+    if (!mime || !m_document || !mime->hasFormat(PAGE_DRAG_MIME))
+        return -1;
+
+    const QList<quint64> ids = dragIdsFromBytes(mime->data(PAGE_DRAG_MIME));
+    if (ids.isEmpty())
+        return -1;
+
+    return m_document->pageIndexForId(ids.first());
 }
