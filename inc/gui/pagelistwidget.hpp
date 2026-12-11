@@ -89,9 +89,10 @@ public:
     bool
     isPageDrag(const QMimeData *mime) const;
 
-    //row of the dragged page, -1 when not a page drag
-    int
-    pageIndexForDrag(const QMimeData *mime) const;
+    //rows of the dragged pages, empty when not a page drag; anchor_id_out
+    //receives the grabbed page's id (payload leads with it)
+    QList<int>
+    draggedPageIndices(const QMimeData *mime, quint64 *anchor_id_out) const;
 
     //shifts every selected page by delta rows, keeps the moved pages selected
     //and the focused one current
@@ -187,7 +188,8 @@ private:
     tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos);
 
     bool
-    tryHandleInternalPageDrop(const QPoint &pos, int from);
+    tryHandleInternalPageDrop(const QPoint &pos, const QList<int> &rows,
+                              quint64 anchor_id);
 
     //Drop positions arrive in the receiving object's coordinates; the drag
     //event can hit the frame or the viewport. itemAt wants viewport

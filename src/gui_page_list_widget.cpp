@@ -311,7 +311,9 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
         if (isPageDrag(drop->mimeData()))
         {
             const QPoint pos = viewportDropPos(obj, drop);
-            if (tryHandleInternalPageDrop(pos, pageIndexForDrag(drop->mimeData())))
+            quint64 anchor_id = 0;
+            const QList<int> rows = draggedPageIndices(drop->mimeData(), &anchor_id);
+            if (tryHandleInternalPageDrop(pos, rows, anchor_id))
                 drop->acceptProposedAction();
             return true;
         }
@@ -331,28 +333,45 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
 }
 
 bool
-PageListWidget::tryHandleInternalPageDrop(const QPoint &pos, int from)
+PageListWidget::tryHandleInternalPageDrop(const QPoint &pos, const QList<int> &rows,
+                                          quint64 anchor_id)
 {
-    if (!m_document)
-        return false;
-
-    if (from < 0 || from >= m_document->pageCount())
+    if (!m_document || rows.isEmpty())
         return false;
 
     //The bar and the drop share one row rule; clear the bar when the drag ends
     PageDragListWidget *view = static_cast<PageDragListWidget *>(m_list);
     view->showDropRow(-1);
-    const int insert_row = view->insertionRow(pos);
 
-    int to = insert_row;
-    if (insert_row > from)
-        to -= 1;
+    QList<int> sorted = rows;
+    std::sort(sorted.begin(), sorted.end());
+    m_document->movePages(sorted, view->insertionRow(pos));
 
-    to = qBound(0, to, m_document->pageCount() - 1);
-    if (to == from)
-        return true;
+    //Ids outlive the move, rows do not; the moved block stays selected
+    const QList<quint64> ids = pageIds(sorted);
+    const QList<int> moved_rows = pageRowsForIds(ids);
 
-    reorderPage(from, to);
+    int current = moved_rows.isEmpty() ? -1 : moved_rows.first();
+    const int anchor = m_document->pageIndexForId(anchor_id);
+    if (anchor >= 0)
+        current = anchor;
+
+    {
+        QSignalBlocker blocker(m_list);
+        m_list->clearSelection();
+        for (int row : moved_rows)
+        {
+            QListWidgetItem *item = m_list->item(row);
+            if (item)
+                item->setSelected(true);
+        }
+        m_list->setCurrentRow(current);
+        if (QListWidgetItem *item = m_list->item(current))
+            m_list->scrollToItem(item);
+    }
+
+    if (current >= 0)
+        emit pageSelected(current);
     return true;
 }
 
@@ -957,6 +976,10 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
     for (const QModelIndex &index : indexes)
         pages << index.row();
 
+    //The tail lands as an ascending block; click order must not decide
+    if (pages.size() > 1)
+        std::sort(pages.begin() + 1, pages.end());
+
     //The grabbed page leads, so the marker resolves to it and not to the top
     //of a multi-selection
     const int anchor = currentRow();
@@ -1193,17 +1216,28 @@ PageListWidget::isPageDrag(const QMimeData *mime) const
     return mime && mime->hasFormat(PAGE_DRAG_MIME);
 }
 
-int
-PageListWidget::pageIndexForDrag(const QMimeData *mime) const
+QList<int>
+PageListWidget::draggedPageIndices(const QMimeData *mime, quint64 *anchor_id_out) const
 {
+    QList<int> rows;
     if (!mime || !m_document || !mime->hasFormat(PAGE_DRAG_MIME))
-        return -1;
+        return rows;
 
     const QList<quint64> ids = dragIdsFromBytes(mime->data(PAGE_DRAG_MIME));
     if (ids.isEmpty())
-        return -1;
+        return rows;
 
-    return m_document->pageIndexForId(ids.first());
+    //The payload leads with the grabbed page; it drives the post-drop cursor
+    if (anchor_id_out)
+        *anchor_id_out = ids.first();
+
+    for (quint64 id : ids)
+    {
+        const int row = m_document->pageIndexForId(id);
+        if (row >= 0 && !rows.contains(row))
+            rows << row;
+    }
+    return rows;
 }
 
 void

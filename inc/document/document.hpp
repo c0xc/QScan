@@ -88,6 +88,11 @@ public:
     void
     movePage(int from, int to);
 
+    //rows: source rows, any order, out-of-range ignored; target: row before
+    //which the block lands, counted against the untouched list
+    void
+    movePages(const QList<int> &rows, int target);
+
     /**
      * Get page by index.
      */

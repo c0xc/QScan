@@ -19,6 +19,7 @@
 ****************************************************************************/
 
 #include "document/document.hpp"
+#include <algorithm>
 
 Document::Document(QObject *parent)
         : QObject(parent),
@@ -91,6 +92,37 @@ Document::movePage(int from, int to)
         m_pages.move(from, to);
         emit pagesReordered();
     }
+}
+
+void
+Document::movePages(const QList<int> &rows, int target)
+{
+    QList<int> from = rows;
+    std::sort(from.begin(), from.end());
+
+    QList<ScannedPage> moving;
+    for (int i = from.size() - 1; i >= 0; --i)
+    {
+        const int row = from.at(i);
+        if (row < 0 || row >= m_pages.size())
+            continue;
+        moving.prepend(m_pages.takeAt(row));
+    }
+
+    if (moving.isEmpty())
+        return;
+
+    //Rows before the target left the list, so the target shifts up by them
+    int to = target;
+    for (int row : from)
+        if (row < target)
+            --to;
+    to = qBound(0, to, m_pages.size());
+
+    for (int i = 0; i < moving.size(); ++i)
+        m_pages.insert(to + i, moving.at(i));
+
+    emit pagesReordered();
 }
 
 ScannedPage&
