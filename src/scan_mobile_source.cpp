@@ -21,6 +21,8 @@
 #include "scan/mobile_source.hpp"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -42,7 +44,7 @@
 #include "core/profilesettings.hpp"
 
 //QScan server
-const QUrl MobileSource::SERVICE_URL = QUrl(QStringLiteral("https://anyscan.c0xc.net:443"));
+const QUrl MobileSource::SERVICE_URL = QUrl(QStringLiteral("https://anyscan.c0xc.net"));
 //const QUrl MobileSource::SERVICE_URL = QUrl(QStringLiteral("https://127.0.0.1:8099")); //DEBUG: server-down test
 
 //AnyScan SOAP contract namespaces
@@ -77,11 +79,47 @@ MobileSource::stripDataUrlPrefix(const QByteArray &value)
 }
 
 bool
-MobileSource::serviceReachable(int timeout_ms)
+MobileSource::serviceReachable(int timeout_ms, bool check_available)
 {
+    QElapsedTimer elapsed;
+    elapsed.start();
+
+    //Check service reachable (network)
     QTcpSocket socket;
-    socket.connectToHost(SERVICE_URL.host(), static_cast<quint16>(SERVICE_URL.port()));
-    return socket.waitForConnected(timeout_ms);
+    socket.connectToHost(SERVICE_URL.host(), static_cast<quint16>(SERVICE_URL.port(443)));
+    if (!socket.waitForConnected(timeout_ms))
+        return false;
+    if (!check_available)
+        return true;
+
+    QUrl health_url = SERVICE_URL;
+    health_url.setPath(QStringLiteral("/health"));
+
+    //Send health request, wait for answer within remaining budget
+    const int remaining_ms = qMax(1, timeout_ms - static_cast<int>(elapsed.elapsed()));
+    QNetworkAccessManager manager;
+    QEventLoop loop;
+    QTimer timer;
+    timer.setSingleShot(true);
+
+    QNetworkReply *reply = manager.get(QNetworkRequest(health_url));
+    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    timer.start(remaining_ms);
+    if (!reply->isFinished())
+        loop.exec();
+
+    //Accept HTTP 200 only, never an HTML page
+    const bool is_html_answer = reply->header(QNetworkRequest::ContentTypeHeader)
+        .toString().toLower().startsWith(QStringLiteral("text/html"));
+    const bool ok = reply->isFinished()
+        && reply->error() == QNetworkReply::NoError
+        && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200
+        && !is_html_answer;
+    timer.stop();
+    reply->abort();
+
+    return ok;
 }
 
 QString
@@ -220,7 +258,7 @@ MobileSource::enumerateDevices()
 {
     QList<ScanDeviceInfo> devices;
 
-    if (!serviceReachable(500))
+    if (!serviceReachable(1500))
     {
         Debug(QS("Mobile source unavailable: %s does not answer", CSTR(SERVICE_URL.toString())));
         return devices;

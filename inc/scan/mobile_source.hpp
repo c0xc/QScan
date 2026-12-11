@@ -304,9 +304,11 @@ private:
     static QByteArray
     stripDataUrlPrefix(const QByteArray &value);
 
-    //TCP connect to the service host within the budget
+    //Probes the service within the budget and reports whether it answers
+    //check_available: HTTP GET /health must answer 200 with a non-HTML payload
+    //without it: TCP connect to the service host only
     static bool
-    serviceReachable(int timeout_ms);
+    serviceReachable(int timeout_ms, bool check_available = true);
 
     //toServiceUrl(raw, scheme) -> QString
     //raw pinned to the service host under the given TLS scheme
