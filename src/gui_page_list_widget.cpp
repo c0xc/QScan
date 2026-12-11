@@ -144,6 +144,22 @@ public:
     {
         QListWidgetItem *item = itemAt(pos);
         if (!item)
+        {
+            //TopToBottom flow wraps items into column bands; the margin
+            //right of an item is still that band. Find the band by y
+            for (int r = 0; r < count(); ++r)
+            {
+                const QRect rect = visualItemRect(this->item(r));
+                if (rect.isNull())
+                    continue;
+                if (pos.y() <= rect.bottom())
+                {
+                    item = this->item(r);
+                    break;
+                }
+            }
+        }
+        if (!item)
             return count();
 
         const int row = this->row(item);
@@ -222,6 +238,20 @@ PageListWidget::PageListWidget(Document *doc, QWidget *parent)
     }
 }
 
+QPoint
+PageListWidget::viewportDropPos(QObject *obj, const QDropEvent *drop)
+{
+    QPoint raw;
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
+    raw = drop->position().toPoint();
+#else
+    raw = drop->pos();
+#endif
+    if (obj != m_list->viewport())
+        raw = m_list->viewport()->mapFrom(static_cast<QWidget *>(obj), raw);
+    return raw;
+}
+
 bool
 PageListWidget::eventFilter(QObject *obj, QEvent *event)
 {
@@ -242,13 +272,7 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
     if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove)
     {
         QDropEvent *drop = static_cast<QDropEvent*>(event);
-
-        QPoint pos;
-#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
-        pos = drop->position().toPoint();
-#else
-        pos = drop->pos();
-#endif
+        const QPoint pos = viewportDropPos(obj, drop);
 
         PageDragListWidget *list = static_cast<PageDragListWidget *>(m_list);
 
@@ -286,7 +310,8 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
         //not reach the pdf importer, which would judge our exported files by suffix
         if (isPageDrag(drop->mimeData()))
         {
-            if (tryHandleInternalPageDrop(drop, pageIndexForDrag(drop->mimeData())))
+            const QPoint pos = viewportDropPos(obj, drop);
+            if (tryHandleInternalPageDrop(pos, pageIndexForDrag(drop->mimeData())))
                 drop->acceptProposedAction();
             return true;
         }
@@ -294,12 +319,7 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
         if (!drop->mimeData() || !drop->mimeData()->hasUrls())
             return QWidget::eventFilter(obj, event);
 
-        QPoint pos;
-#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
-        pos = drop->position().toPoint();
-#else
-        pos = drop->pos();
-#endif
+        const QPoint pos = viewportDropPos(obj, drop);
 
         const bool handled = tryImportDroppedPdfs(drop->mimeData()->urls(), pos);
         if (handled)
@@ -311,20 +331,13 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
 }
 
 bool
-PageListWidget::tryHandleInternalPageDrop(QDropEvent *drop, int from)
+PageListWidget::tryHandleInternalPageDrop(const QPoint &pos, int from)
 {
     if (!m_document)
         return false;
 
     if (from < 0 || from >= m_document->pageCount())
         return false;
-
-    QPoint pos;
-#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
-    pos = drop->position().toPoint();
-#else
-    pos = drop->pos();
-#endif
 
     //The bar and the drop share one row rule; clear the bar when the drag ends
     PageDragListWidget *view = static_cast<PageDragListWidget *>(m_list);

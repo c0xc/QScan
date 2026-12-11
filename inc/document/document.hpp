@@ -100,7 +100,7 @@ public:
     const ScannedPage&
     page(int index) const;
 
-    //pageIndexForId(id) -> row whose page has id, -1 when none
+    //row whose page has id, -1 when none
     int
     pageIndexForId(quint64 id) const;
 

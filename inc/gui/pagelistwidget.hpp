@@ -187,7 +187,12 @@ private:
     tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos);
 
     bool
-    tryHandleInternalPageDrop(QDropEvent *drop, int from);
+    tryHandleInternalPageDrop(const QPoint &pos, int from);
+
+    //Drop positions arrive in the receiving object's coordinates; the drag
+    //event can hit the frame or the viewport. itemAt wants viewport
+    QPoint
+    viewportDropPos(QObject *obj, const QDropEvent *drop);
 
 };
 
