@@ -19,6 +19,7 @@
 ****************************************************************************/
 
 #include <QApplication>
+#include <QCloseEvent>
 #include <QFileDialog>
 #include <QDir>
 #include <QMessageBox>
@@ -1083,12 +1084,18 @@ MainWindow::onScanClicked()
 void
 MainWindow::onSaveClicked()
 {
+    saveDocument();
+}
+
+bool
+MainWindow::saveDocument()
+{
     //Validate document state
     if (m_document->pageCount() == 0)
     {
         QMessageBox::warning(this, tr("No Pages"),
             tr("No pages to save. Scan something first."));
-        return;
+        return false;
     }
 
     //Commit visible crop before export
@@ -1106,11 +1113,11 @@ MainWindow::onSaveClicked()
     dialog.selectNameFilter(pdf_filter);
 
     if (dialog.exec() != QDialog::Accepted)
-        return;
+        return false;
 
     QString filename = dialog.selectedFiles().value(0);
     if (filename.isEmpty())
-        return;
+        return false;
 
     QFileInfo selected_info(filename);
     ProfileSettings *settings = ProfileSettings::useDefaultProfile();
@@ -1140,7 +1147,7 @@ MainWindow::onSaveClicked()
     {
         QMessageBox::warning(this, tr("Save"),
             tr("Unsupported file type: %1").arg(suffix));
-        return;
+        return false;
     }
     //Each export operation gets its own exporter
     DocumentExporter exporter(*m_document);
@@ -1169,7 +1176,7 @@ MainWindow::onSaveClicked()
             const QMessageBox::StandardButton answer = QMessageBox::question(this, tr("Save"),
                 tr("These files already exist:\n%1\n\nReplace them?").arg(conflicts.join(QLatin1Char('\n'))));
             if (answer != QMessageBox::Yes)
-                return;
+                return false;
         }
 
         ok = exporter.exportPagesAsImages(filename, format, pages);
@@ -1183,7 +1190,7 @@ MainWindow::onSaveClicked()
         if (idx < 0 || idx >= m_document->pageCount())
         {
             QMessageBox::warning(this, tr("Save"), tr("No page selected."));
-            return;
+            return false;
         }
 
         ok = exporter.exportSingleImage(idx, filename, format);
@@ -1194,18 +1201,44 @@ MainWindow::onSaveClicked()
     {
         const QString err = exporter.lastError();
         QMessageBox::critical(this, tr("Save Failed"), err.isEmpty() ? tr("Unknown error") : err);
-        return;
+        return false;
     }
+
+    //What the user chose to export settles the document
+    m_document->markSaved();
 
     //Export success: brief status bar note, no dialog
     if (m_status_bar)
         m_status_bar->showMessage(tr("Saved!"), 3000);
+    return true;
 }
 
 void
 MainWindow::onQuitClicked()
 {
     close();
+}
+
+void
+MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (!m_document || !m_document->hasUnsavedChanges())
+    {
+        event->accept();
+        return;
+    }
+
+    const QMessageBox::StandardButton answer = QMessageBox::question(this,
+        tr("Unsaved Changes"),
+        tr("The document has unsaved changes.\nSave before closing?"),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+
+    if (answer == QMessageBox::Discard)
+        event->accept();
+    else if (answer == QMessageBox::Save && saveDocument())
+        event->accept();
+    else
+        event->ignore();
 }
 
 void

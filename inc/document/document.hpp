@@ -112,6 +112,14 @@ public:
     void
     markPageModified(int index);
 
+    //true while content was added or edited since the last save and pages remain
+    bool
+    hasUnsavedChanges() const;
+
+    //a completed save settles the document, whatever rows it wrote
+    void
+    markSaved();
+
     /**
      * Get number of pages.
      */
@@ -165,6 +173,7 @@ signals:
 private:
 
     QList<ScannedPage> m_pages;
+    bool m_has_unsaved_changes;
     ScanMode m_mode;
 
     QString m_creator_program;

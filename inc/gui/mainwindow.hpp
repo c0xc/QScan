@@ -45,6 +45,7 @@
 #include "gui/scancontrolpanel.hpp"
 
 class QTimer;
+class QCloseEvent;
 class MobileSessionWidget;
 
 /**
@@ -191,6 +192,14 @@ private:
     QAction *m_act_cancel;
     QAction *m_act_save;
     QAction *m_act_quit;
+
+    //refuses the close while unsaved changes remain and the user cancels
+    void
+    closeEvent(QCloseEvent *event) override;
+
+    //true after a successful export, even when only selected rows were written
+    bool
+    saveDocument();
 
     void
     setupUi();

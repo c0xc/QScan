@@ -23,6 +23,7 @@
 
 Document::Document(QObject *parent)
         : QObject(parent),
+          m_has_unsaved_changes(false),
           m_mode(IMAGE_MODE),
           m_creator_program(QStringLiteral("QScan")),
           m_creator_author(QStringLiteral("c0xc")),
@@ -63,13 +64,13 @@ Document::createdTime() const
 void
 Document::addPage(const ScannedPage &page)
 {
-    m_pages.append(page);
-    emit pageAdded(m_pages.size() - 1);
+    insertPage(m_pages.size(), page);
 }
 
 void
 Document::insertPage(int index, const ScannedPage &page)
 {
+    m_has_unsaved_changes = true;
     m_pages.insert(index, page);
     emit pageAdded(index);
 }
@@ -160,7 +161,23 @@ void
 Document::markPageModified(int index)
 {
     if (index >= 0 && index < m_pages.size())
+    {
+        m_has_unsaved_changes = true;
         emit pageModified(index);
+    }
+}
+
+bool
+Document::hasUnsavedChanges() const
+{
+    //An empty document holds no work to lose, after clear() or delete-to-empty
+    return m_has_unsaved_changes && !m_pages.isEmpty();
+}
+
+void
+Document::markSaved()
+{
+    m_has_unsaved_changes = false;
 }
 
 int
