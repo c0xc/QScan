@@ -186,7 +186,6 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_wait_cursor_active(false),
             m_branding_label(0)
 {
-    setWindowTitle(tr("QScan"));
     resize(1200, 700);
 
     //Create document
@@ -265,6 +264,14 @@ MainWindow::~MainWindow()
 void
 MainWindow::setupUi()
 {
+    //Scanner identity: description is the human name, backend id as fallback
+    QString device_text;
+    if (m_scan_source)
+        device_text = m_scan_source->deviceDescription().trimmed();
+    if (device_text.isEmpty() && m_scan_source)
+        device_text = m_scan_source->deviceName();
+    setWindowTitle(device_text.isEmpty() ? tr("QScan") : tr("QScan - %1").arg(device_text));
+
     //Create central layout
     QWidget *central = new QWidget(this);
     QHBoxLayout *layout = new QHBoxLayout(central);
@@ -357,6 +364,8 @@ MainWindow::setupUi()
     m_page_status_label = new QLabel(tr("No pages"), this);
 
     m_status_bar->addWidget(m_scanner_status_label);
+    //Permanent area keeps the device name clear of transient status messages
+    m_status_bar->addPermanentWidget(new QLabel(device_text, this));
     m_status_bar->addPermanentWidget(m_page_status_label);
 
     //Page list stays visible; shrink-instead-of-hide is undecided

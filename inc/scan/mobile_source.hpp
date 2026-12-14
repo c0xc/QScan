@@ -283,6 +283,7 @@ private slots:
 private:
 
     static const QUrl SERVICE_URL;
+    static constexpr int SERVICE_PROBE_TIMEOUT_MS = 1500;
     static const QString SOAP_NS;
     static const QString SOAP_ENV_NS;
     static const QString WSSE_NS;

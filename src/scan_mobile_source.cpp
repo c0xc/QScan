@@ -258,7 +258,7 @@ MobileSource::enumerateDevices()
 {
     QList<ScanDeviceInfo> devices;
 
-    if (!serviceReachable(1500))
+    if (!serviceReachable(SERVICE_PROBE_TIMEOUT_MS))
     {
         Debug(QS("Mobile source unavailable: %s does not answer", CSTR(SERVICE_URL.toString())));
         return devices;
