@@ -29,6 +29,14 @@
 #include "scan/scan_capabilities.hpp"
 #include "scan/scan_page_info.hpp"
 
+//Classifies a device open attempt; presentation text belongs to the GUI
+enum class DeviceOpenStatus
+{
+    Opened,
+    DeviceBusy,  //device reports busy, usually held by another program
+    Failed       //any other failure, cause in debug log
+};
+
 //Backend interface for local flatbed/ADF scanner implementations
 class ScannerBackend
 {
@@ -41,6 +49,10 @@ public:
 
     virtual bool
     initialize(const QString &device_name) = 0;
+
+    //Classification of last initialize() attempt; base tracks isOpen()
+    virtual DeviceOpenStatus
+    openStatus() const { return isOpen() ? DeviceOpenStatus::Opened : DeviceOpenStatus::Failed; }
 
     virtual void
     cancelScan() = 0;

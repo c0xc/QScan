@@ -29,6 +29,7 @@
 
 #include "scan/scan_capabilities.hpp"
 #include "scan/scan_page_info.hpp"
+#include "scan/scanner_backend.hpp"
 
 class ScanSource : public QObject
 {
@@ -53,6 +54,10 @@ public:
 
     virtual bool
     initialize() = 0;
+
+    //Classification of last initialize() attempt
+    virtual DeviceOpenStatus
+    openStatus() const { return isOpen() ? DeviceOpenStatus::Opened : DeviceOpenStatus::Failed; }
 
     virtual bool
     startScan(const ScanParameters &params) = 0;

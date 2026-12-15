@@ -666,6 +666,7 @@ public:
         m_handle(nullptr),
         m_current_document_size(),
         m_initialized(false),
+        m_open_status(DeviceOpenStatus::Failed),
         m_cancel_requested(false),
         m_read_inactivity_timeout_ms(readReadInactivityTimeoutMsFromEnv()),
         m_duplex_option_index(-1)
@@ -700,20 +701,33 @@ public:
             return true;
 
         if (!ensureSaneInitialized())
+        {
+            m_open_status = DeviceOpenStatus::Failed;
             return false;
+        }
 
         Debug(QS("Opening SANE device <%s>", CSTR(device_name)));
         SANE_Status status = sane_open(device_name.toLocal8Bit().constData(), &m_handle);
         if (status != SANE_STATUS_GOOD)
         {
             Debug(QS("sane_open() FAILED: %d (%s)", status, sane_strstatus(status)));
+            m_open_status = status == SANE_STATUS_DEVICE_BUSY ? DeviceOpenStatus::DeviceBusy
+                                                             : DeviceOpenStatus::Failed;
             m_handle = nullptr;
             return false;
         }
 
         queryCapabilities();
         m_initialized = true;
+        m_open_status = DeviceOpenStatus::Opened;
         return true;
+    }
+
+    //Classification of last initialize() attempt, kept across retries
+    DeviceOpenStatus
+    openStatus() const override
+    {
+        return m_open_status;
     }
 
     void
@@ -921,6 +935,7 @@ private:
     ScanCapabilities m_capabilities;
     QSizeF m_current_document_size;
     bool m_initialized;
+    DeviceOpenStatus m_open_status;
     std::atomic<bool> m_cancel_requested;
     qint64 m_read_inactivity_timeout_ms;
 

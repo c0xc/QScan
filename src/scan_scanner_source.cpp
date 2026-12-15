@@ -121,6 +121,12 @@ ScannerSource::initialize()
     return true;
 }
 
+DeviceOpenStatus
+ScannerSource::openStatus() const
+{
+    return m_backend ? m_backend->openStatus() : DeviceOpenStatus::Failed;
+}
+
 bool
 ScannerSource::startScan(const ScanParameters &params)
 {

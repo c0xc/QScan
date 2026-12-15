@@ -248,6 +248,15 @@ main(int argc, char *argv[])
         Debug(QS("FAILED to initialize scan source for device <%s>", CSTR(device_name)));
 
         QString text = QObject::tr("Failed to initialize device.");
+        switch (scan_source->openStatus())
+        {
+            case DeviceOpenStatus::DeviceBusy:
+                text = QObject::tr("The scanner is in use by another program.");
+                break;
+            case DeviceOpenStatus::Opened:
+            case DeviceOpenStatus::Failed:
+                break;
+        }
         if (device_name.startsWith("hpaio:"))
         {
             text += "\n\n" + QObject::tr(

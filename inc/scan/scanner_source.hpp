@@ -72,6 +72,10 @@ public:
     bool
     initialize() override;
 
+    //Classification of last initialize() attempt, from backend state
+    DeviceOpenStatus
+    openStatus() const override;
+
     bool
     startScan(const ScanParameters &params) override;
 
