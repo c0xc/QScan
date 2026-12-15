@@ -46,6 +46,7 @@
 
 class QTimer;
 class QCloseEvent;
+class QKeyEvent;
 class MobileSessionWidget;
 
 /**
@@ -196,6 +197,10 @@ private:
     //refuses the close while unsaved changes remain and the user cancels
     void
     closeEvent(QCloseEvent *event) override;
+
+    //enter scans only when no value input owns the focus
+    void
+    keyPressEvent(QKeyEvent *event) override;
 
     //true after a successful export, even when only selected rows were written
     bool

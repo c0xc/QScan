@@ -1,5 +1,10 @@
 <RCC>
     <qresource prefix="/icons">
+        <file>icons/btn_preview.svg</file>
+        <file>icons/btn_scan.svg</file>
+        <file>icons/btn_cancel.svg</file>
+        <file>icons/btn_save.svg</file>
+        <file>icons/btn_quit.svg</file>
         <file>icons/scanner.svg</file>
         <file>icons/webcam.svg</file>
         <file alias="QScan_17719790191e44_1.png">icons/QScan_17719790191e44_1.png</file>

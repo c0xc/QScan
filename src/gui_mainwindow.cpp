@@ -20,13 +20,20 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QComboBox>
+#include <QKeyEvent>
 #include <QFileDialog>
+#include <QIcon>
 #include <QDir>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QFont>
 #include <QLabel>
+#include <QAbstractSpinBox>
+#include <QStyle>
 #include <QStandardPaths>
+#include <QTextEdit>
 #include <QSizePolicy>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
@@ -34,6 +41,7 @@
 #include <QWidget>
 #include <QTimer>
 #include <QVector>
+#include <QStringList>
 #include <QDebug>
 
 #include <algorithm>
@@ -293,6 +301,11 @@ MainWindow::setupUi()
     connect(m_page_list, SIGNAL(deletePagesRequested(QList<int>)),
         this, SLOT(onDeletePagesRequested(QList<int>)));
 
+    //Document changes reach buttons and status bar through the scan-event refresh
+    connect(m_document, &Document::pageAdded, this, [this]() { updateStatusBar(); });
+    connect(m_document, &Document::pageModified, this, [this]() { updateStatusBar(); });
+    connect(m_document, &Document::pageRemoved, this, [this]() { updateStatusBar(); });
+
     //Create preview
     m_preview = new ScanPreviewWidget(m_splitter);
     m_preview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -378,16 +391,21 @@ MainWindow::createActions()
 {
     m_act_scan = new QAction(tr("&Scan"), this);
     m_act_scan->setShortcut(QKeySequence(Qt::Key_F4));
+    m_act_scan->setToolTip(tr("Scan [%1]")
+        .arg(m_act_scan->shortcut().toString(QKeySequence::NativeText)));
     connect(m_act_scan, SIGNAL(triggered()),
             this, SLOT(onScanClicked()));
 
     m_act_preview = new QAction(tr("&Preview"), this);
     m_act_preview->setCheckable(true);
     m_act_preview->setShortcut(QKeySequence(Qt::Key_F1));
+    m_act_preview->setToolTip(tr("Preview [%1]")
+        .arg(m_act_preview->shortcut().toString(QKeySequence::NativeText)));
     connect(m_act_preview, SIGNAL(triggered(bool)),
             this, SLOT(onPreviewToggled(bool)));
 
     m_act_cancel = new QAction(tr("&Cancel"), this);
+    m_act_cancel->setToolTip(tr("Cancel scan"));
     m_act_cancel->setEnabled(false);
     connect(m_act_cancel, &QAction::triggered, this, [this]()
     {
@@ -398,11 +416,15 @@ MainWindow::createActions()
     });
 
     m_act_save = new QAction(tr("&Save"), this);
-    m_act_save->setShortcut(QKeySequence(Qt::Key_F5));
+    m_act_save->setShortcuts({QKeySequence(Qt::Key_F5),
+                              QKeySequence(QKeySequence::Save)});
+    m_act_save->setToolTip(tr("Save to file [%1]")
+        .arg(m_act_save->shortcuts().at(0).toString(QKeySequence::NativeText)));
     connect(m_act_save, SIGNAL(triggered()),
             this, SLOT(onSaveClicked()));
 
     m_act_quit = new QAction(tr("&Quit"), this);
+    m_act_quit->setToolTip(tr("Close QScan"));
     connect(m_act_quit, SIGNAL(triggered()),
             this, SLOT(onQuitClicked()));
 }
@@ -415,13 +437,53 @@ MainWindow::createToolbar()
         return;
 
     m_toolbar->setMovable(false);
+    m_toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_toolbar->setIconSize(QSize(24, 24));
+
+    //Self-colored line art, so the role color shows on any color scheme
+    m_act_preview->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_preview.svg")));
+    m_act_scan->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_scan.svg")));
+    m_act_cancel->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_cancel.svg")));
+    m_act_save->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_save.svg")));
+    m_act_quit->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_quit.svg")));
+
     m_toolbar->addAction(m_act_preview);
     m_toolbar->addAction(m_act_scan);
     m_toolbar->addAction(m_act_cancel);
     m_toolbar->addSeparator();
     m_toolbar->addAction(m_act_save);
-    m_toolbar->addSeparator();
+
+    //Quit sits at the window edge, apart from the work steps
+    QWidget *stretch = new QWidget(m_toolbar);
+    stretch->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_toolbar->addWidget(stretch);
     m_toolbar->addAction(m_act_quit);
+
+    m_toolbar->widgetForAction(m_act_preview)->setObjectName(QStringLiteral("btn_preview"));
+    m_toolbar->widgetForAction(m_act_scan)->setObjectName(QStringLiteral("btn_scan"));
+    m_toolbar->widgetForAction(m_act_cancel)->setObjectName(QStringLiteral("btn_cancel"));
+    m_toolbar->widgetForAction(m_act_save)->setObjectName(QStringLiteral("btn_save"));
+    m_toolbar->widgetForAction(m_act_quit)->setObjectName(QStringLiteral("btn_quit"));
+
+    QColor window_text = palette().color(QPalette::WindowText);
+    window_text.setAlphaF(0.5);
+    const QString outline = QStringLiteral("rgba(%1,%2,%3,%4)")
+        .arg(window_text.red()).arg(window_text.green())
+        .arg(window_text.blue()).arg(window_text.alpha());
+    m_toolbar->setStyleSheet(QStringLiteral(
+        "QToolButton { border: 1px solid %1; border-radius: 3px;"
+        "  padding: 3px 6px; }"
+        "QToolButton:disabled:hover { background: transparent; }"
+        "QToolButton#btn_preview:hover { background: rgba(59,110,165,0.14); }"
+        "QToolButton#btn_scan:hover { background: rgba(60,141,79,0.14); }"
+        "QToolButton#btn_cancel:hover { background: rgba(192,69,76,0.14); }"
+        "QToolButton#btn_save:hover { background: rgba(176,122,47,0.14); }"
+        "QToolButton#btn_quit:hover { background: rgba(107,114,128,0.14); }"
+        "QToolButton#btn_preview:checked { background: rgba(59,110,165,0.18); }"
+        "QToolButton#btn_scan[accent=\"true\"] { background: rgba(60,141,79,0.20); }"
+        "QToolButton#btn_cancel[accent=\"true\"] { background: rgba(192,69,76,0.20); }"
+        "QToolButton#btn_save[accent=\"true\"] { background: rgba(176,122,47,0.20); }")
+        .arg(outline));
 }
 
 void
@@ -598,11 +660,44 @@ MainWindow::updateActionButtons()
     mobile_blocked = m_session_widget && !m_session_widget->readyToScan();
 #endif
 
+    const bool scan_enabled = !buttons_locked && !scan_blocked_by_preview && !mobile_blocked;
+
     if (m_act_scan)
-        m_act_scan->setEnabled(!buttons_locked && !scan_blocked_by_preview && !mobile_blocked);
+        m_act_scan->setEnabled(scan_enabled);
 
     if (m_act_preview)
         m_act_preview->setEnabled(!buttons_locked && !adf_selected && !mobile_blocked);
+
+    //Save waits for a first page
+    if (m_act_save)
+        m_act_save->setEnabled(m_document && m_document->pageCount() > 0);
+
+    //Suggestion glow marks the next step; one button at a time
+    if (m_toolbar)
+    {
+        QString accent;
+        if (scanning)
+            accent = QStringLiteral("cancel");
+        else if (preview_active && scan_enabled)
+            accent = QStringLiteral("scan");
+        else if (m_document && m_document->hasUnsavedChanges())
+            accent = QStringLiteral("save");
+        else if (scan_enabled)
+            accent = QStringLiteral("scan");
+
+        const QList<QWidget*> buttons = {
+            m_toolbar->widgetForAction(m_act_scan),
+            m_toolbar->widgetForAction(m_act_cancel),
+            m_toolbar->widgetForAction(m_act_save)};
+        for (QWidget *button : buttons)
+        {
+            if (!button)
+                continue;
+            button->setProperty("accent", accent == button->objectName().mid(4));
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        }
+    }
 }
 
 void
@@ -1206,6 +1301,7 @@ MainWindow::saveDocument()
 
     //What the user chose to export settles the document
     m_document->markSaved();
+    updateStatusBar();
 
     //Export success: brief status bar note, no dialog
     if (m_status_bar)
@@ -1239,6 +1335,27 @@ MainWindow::closeEvent(QCloseEvent *event)
         event->accept();
     else
         event->ignore();
+}
+
+void
+MainWindow::keyPressEvent(QKeyEvent *event)
+{
+    const bool enter = event->key() == Qt::Key_Return
+        || event->key() == Qt::Key_Enter;
+    const QWidget *focus = QApplication::focusWidget();
+    const bool text_input = focus
+        && (qobject_cast<const QLineEdit *>(focus)
+            || qobject_cast<const QAbstractSpinBox *>(focus)
+            || qobject_cast<const QComboBox *>(focus)
+            || qobject_cast<const QTextEdit *>(focus));
+
+    if (enter && !text_input && m_act_scan && m_act_scan->isEnabled())
+    {
+        onScanClicked();
+        return;
+    }
+
+    QMainWindow::keyPressEvent(event);
 }
 
 void
