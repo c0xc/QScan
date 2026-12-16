@@ -14,12 +14,8 @@ set -e
 OCI_ENGINE="${OCI_ENGINE:-podman}"
 CREATE_APPIMAGE="${CREATE_APPIMAGE:-true}"
 # Base container image (Qt environment)
-# The rocky8 base has no QtPdf module, so PDF import would be compiled out;
-# the fedora base ships QtPdf with Qt 6.10.1
-# BASE_IMAGE="${BASE_IMAGE:-qt-6.4-fedora-36}"
-BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-fedora}"
-# BASE_IMAGE="${BASE_IMAGE:-qt-6.10.1-rocky8}"
-BUILD_IMAGE="qscan-qt610-fedora"
+BASE_IMAGE="${BASE_IMAGE:-ghcr.io/c0xc/qt-6.10.1-rocky8:latest}"
+BUILD_IMAGE="qscan-qt610-rocky8"
 
 # CMake feature flags
 CMAKE_FLAGS=(

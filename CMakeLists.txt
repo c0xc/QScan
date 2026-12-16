@@ -193,6 +193,7 @@ set(SOURCES
     src/core_runtime_selfcheck.cpp
     src/core_settingsmanager.cpp
     src/core_profilesettings.cpp
+    src/core_buildinfo.cpp
     
     # Processing - always available (Qt-only)
     src/processing_scan_crop_detector.cpp

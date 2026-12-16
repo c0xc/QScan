@@ -75,6 +75,10 @@ private slots:
     void
     onQuitClicked();
 
+    //Show version, runtime Qt and buildinfo fields in About dialog
+    void
+    onAboutRequested();
+
     void
     onPageScanned(const QImage &image, int page_number, const qscan::ScanPageInfo &page_info);
 
@@ -193,6 +197,7 @@ private:
     QAction *m_act_cancel;
     QAction *m_act_save;
     QAction *m_act_quit;
+    QAction *m_act_about;
 
     //refuses the close while unsaved changes remain and the user cancels
     void

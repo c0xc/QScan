@@ -21,11 +21,16 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QKeyEvent>
 #include <QFileDialog>
 #include <QIcon>
 #include <QDir>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QFont>
@@ -37,6 +42,7 @@
 #include <QSizePolicy>
 #include <QHBoxLayout>
 #include <QSignalBlocker>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QTimer>
@@ -48,6 +54,7 @@
 #include <functional>
 
 #include "gui/mainwindow.hpp"
+#include "core/buildinfo.hpp"
 #include "core/profilesettings.hpp"
 #include "processing/page_renderer.hpp"
 
@@ -193,7 +200,8 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_scan_session_params_valid(false),
             m_job_request_pending(false),
             m_wait_cursor_active(false),
-            m_branding_label(0)
+            m_branding_label(0),
+            m_act_about(0)
 {
     resize(1200, 700);
 
@@ -427,6 +435,11 @@ MainWindow::createActions()
     m_act_quit->setToolTip(tr("Close QScan"));
     connect(m_act_quit, SIGNAL(triggered()),
             this, SLOT(onQuitClicked()));
+
+    m_act_about = new QAction(tr("&About QScan..."), this);
+    m_act_about->setToolTip(tr("About QScan"));
+    connect(m_act_about, SIGNAL(triggered()),
+            this, SLOT(onAboutRequested()));
 }
 
 void
@@ -446,6 +459,25 @@ MainWindow::createToolbar()
     m_act_cancel->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_cancel.svg")));
     m_act_save->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_save.svg")));
     m_act_quit->setIcon(QIcon(QStringLiteral(":/icons/icons/btn_quit.svg")));
+
+    QToolButton *menu_button = new QToolButton(m_toolbar);
+    menu_button->setObjectName(QStringLiteral("btn_menu"));
+    menu_button->setText(QStringLiteral("\u2630"));
+    menu_button->setToolTip(tr("Menu"));
+    menu_button->setPopupMode(QToolButton::InstantPopup);
+    QMenu *menu = new QMenu(menu_button);
+    menu->addAction(m_act_preview);
+    menu->addAction(m_act_scan);
+    menu->addAction(m_act_cancel);
+    menu->addSeparator();
+    menu->addAction(m_act_save);
+    menu->addSeparator();
+    menu->addAction(m_act_about);
+    menu->addSeparator();
+    menu->addAction(m_act_quit);
+    menu_button->setMenu(menu);
+    m_toolbar->addWidget(menu_button);
+    m_toolbar->addSeparator();
 
     m_toolbar->addAction(m_act_preview);
     m_toolbar->addAction(m_act_scan);
@@ -479,6 +511,7 @@ MainWindow::createToolbar()
         "QToolButton#btn_cancel:hover { background: rgba(192,69,76,0.14); }"
         "QToolButton#btn_save:hover { background: rgba(176,122,47,0.14); }"
         "QToolButton#btn_quit:hover { background: rgba(107,114,128,0.14); }"
+        "QToolButton#btn_menu:hover { background: rgba(107,114,128,0.14); }"
         "QToolButton#btn_preview:checked { background: rgba(59,110,165,0.18); }"
         "QToolButton#btn_scan[accent=\"true\"] { background: rgba(60,141,79,0.20); }"
         "QToolButton#btn_cancel[accent=\"true\"] { background: rgba(192,69,76,0.20); }"
@@ -1313,6 +1346,56 @@ void
 MainWindow::onQuitClicked()
 {
     close();
+}
+
+void
+MainWindow::onAboutRequested()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("About QScan"));
+
+    QVBoxLayout *layout = new QVBoxLayout(&dialog);
+    QFormLayout *fields = new QFormLayout;
+    fields->setLabelAlignment(Qt::AlignRight);
+
+    auto add_row = [fields](const QString &label, const QString &value)
+    {
+        if (value.trimmed().isEmpty())
+            return;
+        QLabel *value_label = new QLabel(value);
+        value_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        value_label->setWordWrap(true);
+        fields->addRow(label, value_label);
+    };
+
+    add_row(tr("Version"), QCoreApplication::applicationVersion());
+    // Technical field labels stay untranslated so build terms keep their meaning
+    add_row(QStringLiteral("Qt compile"), QString::fromLatin1(QT_VERSION_STR));
+    add_row(QStringLiteral("Qt runtime"), QString::fromLatin1(qVersion()));
+
+    const QString build_info_path = QDir(QCoreApplication::applicationDirPath())
+        .filePath(QStringLiteral("../share/qscan/buildinfo.txt"));
+    qscan::BuildInfo build_info(build_info_path);
+    if (build_info.load())
+    {
+        add_row(QStringLiteral("Build OS"), build_info.buildOs());
+        add_row(QStringLiteral("Compiler"), build_info.compiler());
+        add_row(QStringLiteral("GStreamer"), build_info.gstreamer());
+        add_row(QStringLiteral("QPDF"), build_info.qpdf());
+        add_row(QStringLiteral("OpenCV"), build_info.opencv());
+        add_row(QStringLiteral("TIFF"), build_info.tiff());
+        add_row(QStringLiteral("Mobile source"), build_info.mobileSource());
+        add_row(QStringLiteral("Commit"), build_info.commit());
+        add_row(QStringLiteral("Built"), build_info.builtAt());
+    }
+
+    layout->addLayout(fields);
+
+    QDialogButtonBox *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    layout->addWidget(buttons);
+
+    dialog.exec();
 }
 
 void

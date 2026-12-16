@@ -780,7 +780,19 @@ mkdir -p "$(dirname "$BUILDINFO")"
 cmake_bool() {
     sed -n "s/^$1:BOOL=//p" "$BUILD_DIR/CMakeCache.txt" 2>/dev/null
 }
-BUILD_OS=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")
+BUILD_OS=$(
+    if [ -r /etc/os-release ]; then
+        . /etc/os-release
+        if [ -n "${NAME:-}" ] && [ -n "${VERSION_ID:-}" ]; then
+            echo "$NAME $VERSION_ID"
+        elif [ -n "${PRETTY_NAME:-}" ]; then
+            echo "$PRETTY_NAME"
+        elif [ -n "${NAME:-}" ]; then
+            echo "$NAME"
+        fi
+    fi
+)
+[ -n "$BUILD_OS" ] || BUILD_OS=unknown
 QT_VERSION=$(command -v qmake >/dev/null 2>&1 && qmake -query QT_VERSION || echo unknown)
 COMPILER=$(c++ --version 2>/dev/null | head -1 || echo unknown)
 if [ -n "${GITHUB_SHA:-}" ]; then
@@ -794,7 +806,11 @@ fi
     echo "Build OS:   $BUILD_OS"
     echo "Qt:         $QT_VERSION"
     echo "Compiler:   $COMPILER"
-    echo "Features:   GStreamer=$(cmake_bool QSCAN_ENABLE_GSTREAMER) QPDF=$(cmake_bool QSCAN_ENABLE_QPDF) OpenCV=$(cmake_bool QSCAN_ENABLE_OPENCV) TIFF=$(cmake_bool QSCAN_ENABLE_TIFF) Mobile=$(cmake_bool QSCAN_ENABLE_MOBILE_SOURCE)"
+    echo "GStreamer:  $(cmake_bool QSCAN_ENABLE_GSTREAMER)"
+    echo "QPDF:       $(cmake_bool QSCAN_ENABLE_QPDF)"
+    echo "OpenCV:     $(cmake_bool QSCAN_ENABLE_OPENCV)"
+    echo "TIFF:       $(cmake_bool QSCAN_ENABLE_TIFF)"
+    echo "Mobile:     $(cmake_bool QSCAN_ENABLE_MOBILE_SOURCE)"
     echo "Commit:     $BUILD_COMMIT"
     echo "Built:      $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 } > "$BUILDINFO"
