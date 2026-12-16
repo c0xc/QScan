@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run QScan build action
         uses: c0xc/github-build-qt-appimage-action@rocky-8
         env:
@@ -18,9 +18,10 @@ jobs:
         with:
           recipe: .build_pipe_vars
       - name: 'Upload Artifact'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qscan-appimage
           path: |
             build.tar
             build/full/QScan-x86_64.AppImage
+            build/full/buildinfo.txt

@@ -774,6 +774,33 @@ echo "AppDir structure created successfully!"
 echo "Contents of AppDir:"
 ls -lR "$APPDIR" | head -50
 
+# Record build environment info inside the AppImage
+BUILDINFO="$APPDIR/usr/share/qscan/buildinfo.txt"
+mkdir -p "$(dirname "$BUILDINFO")"
+cmake_bool() {
+    sed -n "s/^$1:BOOL=//p" "$BUILD_DIR/CMakeCache.txt" 2>/dev/null
+}
+BUILD_OS=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")
+QT_VERSION=$(command -v qmake >/dev/null 2>&1 && qmake -query QT_VERSION || echo unknown)
+COMPILER=$(c++ --version 2>/dev/null | head -1 || echo unknown)
+if [ -n "${GITHUB_SHA:-}" ]; then
+    BUILD_COMMIT="$GITHUB_SHA"
+elif git -C "$PROJECT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
+    BUILD_COMMIT=$(git -C "$PROJECT_DIR" rev-parse --short HEAD)
+else
+    BUILD_COMMIT=unknown
+fi
+{
+    echo "Build OS:   $BUILD_OS"
+    echo "Qt:         $QT_VERSION"
+    echo "Compiler:   $COMPILER"
+    echo "Features:   GStreamer=$(cmake_bool QSCAN_ENABLE_GSTREAMER) QPDF=$(cmake_bool QSCAN_ENABLE_QPDF) OpenCV=$(cmake_bool QSCAN_ENABLE_OPENCV) TIFF=$(cmake_bool QSCAN_ENABLE_TIFF) Mobile=$(cmake_bool QSCAN_ENABLE_MOBILE_SOURCE)"
+    echo "Commit:     $BUILD_COMMIT"
+    echo "Built:      $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+} > "$BUILDINFO"
+cp -f "$BUILDINFO" "$BUILD_DIR/buildinfo.txt"
+echo "Build info saved to $BUILDINFO and $BUILD_DIR/buildinfo.txt"
+
 # Create the AppImage
 echo ""
 echo "Creating AppImage with appimagetool..."
