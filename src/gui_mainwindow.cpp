@@ -1364,7 +1364,6 @@ MainWindow::onAboutRequested()
             return;
         QLabel *value_label = new QLabel(value);
         value_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        value_label->setWordWrap(true);
         fields->addRow(label, value_label);
     };
 
