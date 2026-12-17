@@ -23,5 +23,9 @@ jobs:
           name: qscan-appimage
           path: |
             build.tar
-            build/full/QScan-x86_64.AppImage
             build/full/buildinfo.txt
+      - name: 'Upload AppImage'
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/full/QScan-x86_64.AppImage
+          archive: false
