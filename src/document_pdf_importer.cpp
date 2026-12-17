@@ -23,6 +23,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QImage>
+#include <QPainter>
 #include <QSize>
 #include <QSizeF>
 
@@ -50,6 +51,20 @@ mmSizeFromPoints(const QSizeF &points)
     //mm = points / 72 * 25.4
     const double mm_per_point = 25.4 / 72.0;
     return QSizeF(points.width() * mm_per_point, points.height() * mm_per_point);
+}
+
+static QImage
+flattenOnPaperWhite(const QImage &image)
+{
+    if (image.isNull() || !image.hasAlphaChannel())
+        return image;
+
+    QImage out(image.size(), QImage::Format_RGB32);
+    out.fill(Qt::white);
+    QPainter painter(&out);
+    painter.drawImage(0, 0, image);
+    painter.end();
+    return out;
 }
 
 bool
@@ -97,7 +112,7 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
             return false;
         }
 
-        ScannedPage page(image);
+        ScannedPage page(flattenOnPaperWhite(image));
         page.setScanTime(QDateTime::currentDateTime());
         page.setEffectiveResolutionDpi(dpi);
         page.setSourceDescription(QStringLiteral("PDF: %1, page %2")
