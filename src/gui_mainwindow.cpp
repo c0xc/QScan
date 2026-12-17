@@ -786,6 +786,7 @@ MainWindow::onPreviewToggled(bool checked)
         m_scan_source->stopPreview();
         setJobRequestPending(false);
         setPreviewActionIdle();
+        showSelectedPageOrPlaceholder();
         return;
     }
 
@@ -797,6 +798,18 @@ MainWindow::onPreviewToggled(bool checked)
         setPreviewActionIdle();
         statusBar()->showMessage(tr("Preview failed to start"), 3000);
         return;
+    }
+
+    //Preview takes over while a page was being reviewed
+    if (m_document && m_current_page_index >= 0 && m_current_page_index < m_document->pageCount())
+    {
+        commitVisibleCrop();
+        m_current_page_index = -1;
+        if (m_page_list)
+            m_page_list->clearPageSelection();
+        if (m_preview)
+            m_preview->showPlaceholder();
+        updatePageStatusLabel();
     }
 
     setJobRequestPending(false);
@@ -812,9 +825,13 @@ void
 MainWindow::onPreviewStateChanged(bool active)
 {
     if (active)
+    {
         setPreviewActionStreaming();
-    else
-        setPreviewActionIdle();
+        return;
+    }
+
+    setPreviewActionIdle();
+    showSelectedPageOrPlaceholder();
 }
 
 void
@@ -861,7 +878,10 @@ MainWindow::onPreviewFrameReady(const QImage &image)
 
     m_last_preview_crop_rect_norm = crop_norm;
     m_preview_crop_pending_for_scan = true;
-    showPreviewWithCrop(livePreviewDisplayImage(image), crop_norm);
+
+    //A selected page stays visible while live preview frames keep arriving
+    if (!m_document || m_current_page_index < 0 || m_current_page_index >= m_document->pageCount())
+        showPreviewWithCrop(livePreviewDisplayImage(image), crop_norm);
 
     //For scanner single-image preview (not webcam live stream), reset button after receiving frame
     if (m_scan_source && !m_scan_source->capabilities().hasLivePreview())
@@ -2239,6 +2259,26 @@ MainWindow::showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_nor
 
     if (!m_auto_crop_analysis_timer || !m_auto_crop_analysis_timer->isActive())
         m_preview->clearAnalysisBand();
+}
+
+void
+MainWindow::showSelectedPageOrPlaceholder()
+{
+    if (!m_preview)
+        return;
+
+    if (m_document && m_current_page_index >= 0 && m_current_page_index < m_document->pageCount())
+    {
+        const ScannedPage &page = m_document->page(m_current_page_index);
+        const QImage image = pagePreviewDisplayImage(page);
+        if (!image.isNull())
+        {
+            showPreviewWithCrop(image, cropOverlayRectForPage(page));
+            return;
+        }
+    }
+
+    m_preview->showPlaceholder();
 }
 
 QImage

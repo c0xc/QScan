@@ -1,7 +1,7 @@
 # QScan - A "Linux first" scanning application -- [c0xc], 2026
 
 cmake_minimum_required(VERSION 3.10)
-project(QScan VERSION 1.0.0 LANGUAGES CXX)
+project(QScan LANGUAGES CXX)
 
 #Warnings
 #Keep helper utilities around even if not wired yet.

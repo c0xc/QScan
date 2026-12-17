@@ -446,7 +446,9 @@ PageListWidget::tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos)
     m_list->setUpdatesEnabled(true);
 
     refresh();
-    selectPageIndex(insert_at + imported.size() - 1);
+    const int selected = insert_at + imported.size() - 1;
+    selectPageIndex(selected);
+    emit pageSelected(selected);
     return true;
 }
 
@@ -527,6 +529,19 @@ PageListWidget::selectPageIndex(int index)
     QListWidgetItem *item = m_list->item(index);
     if (item)
         m_list->scrollToItem(item);
+}
+
+void
+PageListWidget::clearPageSelection()
+{
+    if (!m_list)
+        return;
+
+    QSignalBlocker blocker(m_list);
+    m_list->clearSelection();
+    m_list->setCurrentItem(0);
+    if (m_btn_delete)
+        m_btn_delete->setEnabled(false);
 }
 
 void

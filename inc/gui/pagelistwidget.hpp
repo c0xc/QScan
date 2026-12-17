@@ -102,6 +102,10 @@ public:
     void
     selectPageIndex(int index);
 
+    //Clears current row and selection silently; next page click emits pageSelected
+    void
+    clearPageSelection();
+
 signals:
 
     /**

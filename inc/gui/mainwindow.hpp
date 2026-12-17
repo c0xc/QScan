@@ -273,6 +273,10 @@ private:
     void
     showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_norm);
 
+    //Shows selected page when valid, otherwise placeholder
+    void
+    showSelectedPageOrPlaceholder();
+
     QImage
     pagePreviewDisplayImage(const ScannedPage &page) const;
 
