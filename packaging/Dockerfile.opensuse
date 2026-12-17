@@ -1,0 +1,19 @@
+ARG BASE_IMAGE=opensuse/tumbleweed:latest
+FROM ${BASE_IMAGE}
+
+RUN zypper --non-interactive -q install \
+        cmake \
+        desktop-file-utils \
+        gcc-c++ \
+        pkgconf-pkg-config \
+        rpm-build \
+        qt6-base-devel \
+        qt6-svg-devel \
+        qt6-pdf-devel \
+        gstreamer-devel \
+        gstreamer-plugins-base-devel \
+        qpdf-devel \
+        libtiff-devel \
+        opencv-devel \
+        sane-backends \
+    && zypper clean -a
