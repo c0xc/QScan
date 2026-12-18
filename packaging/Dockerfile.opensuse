@@ -12,6 +12,7 @@ RUN zypper --non-interactive -q install \
         qt6-pdf-devel \
         gstreamer-devel \
         gstreamer-plugins-base-devel \
+        hicolor-icon-theme \
         qpdf-devel \
         libtiff-devel \
         opencv-devel \

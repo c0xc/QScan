@@ -26,7 +26,9 @@ BuildRequires:  qt6-svg-devel
 BuildRequires:  qt6-pdf-devel
 BuildRequires:  gstreamer-devel
 BuildRequires:  gstreamer-plugins-base-devel
+BuildRequires:  hicolor-icon-theme
 Requires:       sane-backends
+Requires:       hicolor-icon-theme
 %endif
 
 BuildRequires:  qpdf-devel
