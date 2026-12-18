@@ -33,6 +33,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QFont>
 #include <QLabel>
 #include <QAbstractSpinBox>
@@ -323,14 +324,32 @@ MainWindow::setupUi()
     connect(m_preview, SIGNAL(hintPointClicked(const QPointF&)),
         this, SLOT(onPreviewHintPointClicked(const QPointF&)));
 
-    //Create right-side control panel and branding
+    //Create right-side control panel with watermark branding behind it
     QWidget *right_panel = new QWidget(m_splitter);
-    QVBoxLayout *right_layout = new QVBoxLayout(right_panel);
+    QGridLayout *right_layout = new QGridLayout(right_panel);
     right_layout->setContentsMargins(0, 0, 0, 0);
     right_layout->setSpacing(8);
 
+    //Faint corner watermark stays behind controls and takes no layout row
+    m_branding_label = new QLabel(tr("QScan"), right_panel);
+    m_branding_label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    QFont branding_font = m_branding_label->font();
+    branding_font.setBold(true);
+    branding_font.setPointSizeF(branding_font.pointSizeF() * 2.4);
+    branding_font.setLetterSpacing(QFont::AbsoluteSpacing, 1.0);
+    m_branding_label->setFont(branding_font);
+    m_branding_label->setAlignment(Qt::AlignRight | Qt::AlignBottom);
+    m_branding_label->setContentsMargins(0, 0, 12, 8);
+    QColor branding_color = palette().color(QPalette::WindowText);
+    branding_color.setAlphaF(0.16);
+    m_branding_label->setStyleSheet(QStringLiteral("color: rgba(%1,%2,%3,%4);")
+        .arg(branding_color.red()).arg(branding_color.green())
+        .arg(branding_color.blue()).arg(branding_color.alpha()));
+    right_layout->addWidget(m_branding_label, 0, 0, 2, 1,
+                            Qt::AlignRight | Qt::AlignBottom);
+
     m_control_panel = new ScanControlPanel(right_panel);
-    right_layout->addWidget(m_control_panel, 1);
+    right_layout->addWidget(m_control_panel, 0, 0);
     if (m_scan_source)
         m_control_panel->setSettingsDeviceName(m_scan_source->deviceName(),
                                               m_scan_source->deviceDescription());
@@ -353,7 +372,7 @@ MainWindow::setupUi()
     m_session_widget = MobileSessionWidget::create(m_scan_source, right_panel);
     if (m_session_widget)
     {
-        right_layout->addWidget(m_session_widget, 0);
+        right_layout->addWidget(m_session_widget, 1, 0);
         connect(m_session_widget, &MobileSessionWidget::stateChanged, this, [this]()
         {
             updateStatusBar();
@@ -361,12 +380,8 @@ MainWindow::setupUi()
     }
 #endif
 
-    m_branding_label = new QLabel(tr("QScan"), right_panel);
-    QFont branding_font = m_branding_label->font();
-    branding_font.setBold(true);
-    m_branding_label->setFont(branding_font);
-    m_branding_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    right_layout->addWidget(m_branding_label, 0);
+    right_layout->setRowStretch(0, 1);
+    right_layout->setColumnStretch(0, 1);
 
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
