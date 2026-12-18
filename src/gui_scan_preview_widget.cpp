@@ -23,7 +23,9 @@
 #include <QBrush>
 #include <QMouseEvent>
 #include <QEvent>
+#include <QFont>
 #include <QLineF>
+#include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
 
@@ -67,6 +69,31 @@ ScanPreviewWidget::ScanPreviewWidget(QWidget *parent)
 
     //Show placeholder initially
     showPlaceholder();
+}
+
+void
+ScanPreviewWidget::drawBackground(QPainter *painter, const QRectF &rect)
+{
+    QGraphicsView::drawBackground(painter, rect);
+
+    if (!painter)
+        return;
+
+    //Corner watermark stays behind scene items in viewport coordinates
+    painter->save();
+    painter->resetTransform();
+    QFont watermark_font = font();
+    watermark_font.setBold(true);
+    watermark_font.setPointSizeF(watermark_font.pointSizeF() * 2.4);
+    watermark_font.setLetterSpacing(QFont::AbsoluteSpacing, 1.0);
+    painter->setFont(watermark_font);
+    QColor watermark_color = palette().color(QPalette::WindowText);
+    watermark_color.setAlphaF(0.12);
+    painter->setPen(watermark_color);
+    const QRect corner = viewport()->rect().adjusted(0, 0, -16, -10);
+    painter->drawText(corner, Qt::AlignRight | Qt::AlignBottom,
+                      QStringLiteral("QScan"));
+    painter->restore();
 }
 
 void

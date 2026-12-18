@@ -30,6 +30,8 @@
 #include <QPointF>
 #include <QRectF>
 
+class QPainter;
+
 /**
  * QGraphicsView-based widget for displaying scanned images.
  * Supports zoom, pan, and shows A4 placeholder before scanning.
@@ -130,6 +132,10 @@ signals:
     hintPointClicked(const QPointF &normalized_pos);
 
 protected:
+
+    //Paints viewport background plus faint corner brand watermark behind scene items
+    void
+    drawBackground(QPainter *painter, const QRectF &rect) override;
 
     void
     changeEvent(QEvent *event) override;

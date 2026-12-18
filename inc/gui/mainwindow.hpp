@@ -167,7 +167,6 @@ private:
     QStatusBar *m_status_bar;
     QLabel *m_scanner_status_label;
     QLabel *m_page_status_label;
-    QLabel *m_branding_label;
     MobileSessionWidget *m_session_widget;
     
     //State
