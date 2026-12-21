@@ -30,6 +30,7 @@
 #include <QByteArray>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QThread>
 #include <QFileInfo>
 #include <QImage>
 #include <QProcess>
@@ -787,10 +788,30 @@ public:
             if (m_cancel_requested.load())
                 return true;
 
-            //Start next page
+            //Start next page; retry while scanner finishes returning to home
             QElapsedTimer page_timer;
             page_timer.start();
+            QElapsedTimer busy_timer;
             SANE_Status status = sane_start(m_handle);
+            while (status == SANE_STATUS_DEVICE_BUSY)
+            {
+                if (!busy_timer.isValid())
+                {
+                    Debug(QS("SANE sane_start: device busy; waiting for scanner"));
+                    busy_timer.start();
+                }
+                if (m_cancel_requested.load())
+                    return true;
+                if (busy_timer.elapsed() >= 15000)
+                {
+                    error_out = QStringLiteral("Scanner busy for more than 15 seconds");
+                    return false;
+                }
+                QThread::msleep(200);
+                status = sane_start(m_handle);
+            }
+            if (status == SANE_STATUS_GOOD && busy_timer.isValid())
+                Debug(QS("SANE sane_start: scanner ready after %lld ms", (long long)busy_timer.elapsed()));
             if (status == SANE_STATUS_NO_DOCS)
             {
                 //ADF empty/end of batch
