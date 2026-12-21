@@ -1,6 +1,6 @@
 /****************************************************************************
 **
-** Copyright (C) 2025 Philip Seeger (philip@c0xc.net)
+** Copyright (C) 2026 Philip Seeger (philip@c0xc.net)
 ** This file is part of QScan.
 **
 ** QScan is free software: you can redistribute it and/or modify
@@ -46,53 +46,96 @@ public:
         TIFF
     };
 
+    //How output_path is used: destination file, or base name for per-page files
+    enum ExportMode
+    {
+        SingleFile,
+        MultiPage
+    };
+
+    struct PageExportTarget
+    {
+        int page_index;
+        QString path;
+    };
+
     //Keeps a reference; the document must outlive the exporter
-    DocumentExporter(const Document &document);
+    DocumentExporter(const Document &document,
+                     const QString &output_path,
+                     ExportMode mode);
 
-    //PDF and TIFF
+    //Optional author for PDF metadata
+    void
+    setAuthor(const QString &author);
+
+    //Fixed PDF title
+    void
+    setTitle(const QString &title);
+
+    //Set auto-generated filename as PDF title
+    void
+    setAutoTitle(bool auto_named = true);
+
+    //List of planned pages and their filenames
+    QList<PageExportTarget>
+    plannedPageTargets(ExportFormat format,
+                       const QList<int> &page_indexes) const;
+
+    //Filenames for all pages
+    QList<PageExportTarget>
+    allPageTargets(ExportFormat format) const;
+
+    //Whole document into output_path; SingleFile only
     bool
-    exportDocument(const QString &path,
-                   ExportFormat format);
+    exportToPDF();
 
-    //JPG and PNG
+    //Whole document into output_path; SingleFile only
     bool
-    exportSingleImage(int page_index,
-                      const QString &path,
-                      ExportFormat format);
+    exportToTIFF();
 
-    //JPG and PNG, one file per page index
+    //One page into output_path; SingleFile only
     bool
-    exportPagesAsImages(const QString &base_path,
-                        ExportFormat format,
-                        const QList<int> &page_indexes);
+    exportToPNG(int page_index);
 
-    //Paths this exporter wrote; empty before the first success
+    //One page into output_path; SingleFile only
+    bool
+    exportToJPG(int page_index);
+
+    //One file per target; MultiPage only; empty targets means every page
+    bool
+    exportPagesToPNG(const QList<PageExportTarget> &targets = {});
+
+    //One file per target; MultiPage only; empty targets means every page
+    bool
+    exportPagesToJPG(const QList<PageExportTarget> &targets = {});
+
+    //Files written
     QStringList
     writtenFiles() const;
 
-    //Paths exportPagesAsImages would write; nothing is written
-    QStringList
-    plannedFiles(const QString &base_path,
-                 ExportFormat format,
-                 const QList<int> &page_indexes) const;
-
-    //Why the last call failed; empty after success
+    //User-facing error desc (TODO wrong)
     QString
     lastError() const;
 
 private:
 
     const Document &m_document;
+    QString m_output_path;
+    ExportMode m_mode;
+    QString m_author;
+    QString m_title;
+    bool m_auto_title;
     QString m_last_error;
     QStringList m_written_files;
 
     bool
-    exportToPDF(const QString &path);
+    startExport(ExportMode mode);
 
-    bool
-    exportToTIFF(const QString &path);
+    QString
+    pagedFileName(const QString &base_path,
+                  int page_index_0,
+                  const QString &suffix) const;
 
-    //Writes image; reads scanner name and scan time from page
     bool
     exportImage(const QImage &image,
                 const QString &path,
@@ -104,11 +147,15 @@ private:
                    const QString &path,
                    ExportFormat format);
 
-    //Returns <base>_NNN.<suffix> for the given page index.
-    QString
-    pagedFileName(const QString &base_path,
-                  int page_index_0,
-                  const QString &suffix) const;
+    bool
+    exportToPDF(const QString &path);
+
+    bool
+    exportToTIFF(const QString &path);
+
+    bool
+    writePages(ExportFormat format,
+               const QList<PageExportTarget> &targets);
 
 };
 

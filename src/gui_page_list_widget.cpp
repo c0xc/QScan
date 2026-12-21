@@ -1168,8 +1168,10 @@ PageListWidget::writeDragExportFiles(const QList<int> &pages)
     const QString base = m_drag_export_dir.filePath(QStringLiteral("scan_%1")
         .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"))));
 
-    DocumentExporter exporter(*m_document);
-    if (!exporter.exportPagesAsImages(base, DocumentExporter::PNG, pages))
+    DocumentExporter exporter(*m_document, base, DocumentExporter::MultiPage);
+    const QList<DocumentExporter::PageExportTarget> targets =
+        exporter.plannedPageTargets(DocumentExporter::PNG, pages);
+    if (targets.isEmpty() || !exporter.exportPagesToPNG(targets))
     {
         m_drag_export_error = exporter.lastError();
         return QList<QUrl>();

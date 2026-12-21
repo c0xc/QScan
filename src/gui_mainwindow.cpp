@@ -1288,26 +1288,34 @@ MainWindow::saveDocument()
             tr("Unsupported file type: %1").arg(suffix));
         return false;
     }
-    //Each export operation gets its own exporter
-    DocumentExporter exporter(*m_document);
-
     //Call exporter - container (PDF/TIFF), or image file(s)
     QList<int> pages = m_page_list ? m_page_list->selectedPageIndices() : QList<int>();
 
+    //One or many files is the caller's decision, passed as the exporter mode
+    const bool per_page = (format == DocumentExporter::PNG || format == DocumentExporter::JPG)
+        && pages.size() > 1;
+    DocumentExporter exporter(*m_document, filename,
+        per_page ? DocumentExporter::MultiPage : DocumentExporter::SingleFile);
+
     bool ok = false;
-    if (format == DocumentExporter::PDF || format == DocumentExporter::TIFF)
+    if (format == DocumentExporter::PDF)
     {
-        ok = exporter.exportDocument(filename, format);
+        ok = exporter.exportToPDF();
+    }
+    else if (format == DocumentExporter::TIFF)
+    {
+        ok = exporter.exportToTIFF();
     }
     else if (pages.size() > 1)
     {
         //One file per selected page, named from the typed base name
-        const QStringList targets = exporter.plannedFiles(filename, format, pages);
+        const QList<DocumentExporter::PageExportTarget> targets =
+            exporter.plannedPageTargets(format, pages);
         QStringList conflicts;
-        for (const QString &target : targets)
+        for (const DocumentExporter::PageExportTarget &target : targets)
         {
-            if (QFileInfo::exists(target))
-                conflicts << QFileInfo(target).fileName();
+            if (QFileInfo::exists(target.path))
+                conflicts << QFileInfo(target.path).fileName();
         }
 
         if (!conflicts.isEmpty())
@@ -1318,7 +1326,9 @@ MainWindow::saveDocument()
                 return false;
         }
 
-        ok = exporter.exportPagesAsImages(filename, format, pages);
+        ok = format == DocumentExporter::PNG
+            ? exporter.exportPagesToPNG(targets)
+            : exporter.exportPagesToJPG(targets);
     }
     else
     {
@@ -1332,7 +1342,9 @@ MainWindow::saveDocument()
             return false;
         }
 
-        ok = exporter.exportSingleImage(idx, filename, format);
+        ok = format == DocumentExporter::PNG
+            ? exporter.exportToPNG(idx)
+            : exporter.exportToJPG(idx);
     }
 
     //Export failure dialog
