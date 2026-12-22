@@ -73,6 +73,9 @@ private slots:
     onSaveClicked();
 
     void
+    onResetDocumentRequested();
+
+    void
     onQuitClicked();
 
     //Show version, runtime Qt and buildinfo fields in About dialog
@@ -195,6 +198,7 @@ private:
     QAction *m_act_scan;
     QAction *m_act_cancel;
     QAction *m_act_save;
+    QAction *m_act_reset;
     QAction *m_act_quit;
     QAction *m_act_about;
 

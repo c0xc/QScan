@@ -135,6 +135,12 @@ Document::movePages(const QList<int> &rows, int target)
     emit pagesReordered();
 }
 
+const QList<ScannedPage>&
+Document::pages() const
+{
+    return m_pages;
+}
+
 ScannedPage&
 Document::page(int index)
 {
@@ -189,7 +195,16 @@ Document::pageCount() const
 void
 Document::clear()
 {
-    m_pages.clear();
+    //Remove from the end so each emitted row index is still valid
+    while (!m_pages.isEmpty())
+    {
+        const int index = m_pages.size() - 1;
+        m_pages.removeAt(index);
+        emit pageRemoved(index);
+    }
+
+    m_has_unsaved_changes = false;
+    m_created_time = QDateTime::currentDateTime();
 }
 
 void

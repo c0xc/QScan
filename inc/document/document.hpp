@@ -93,6 +93,10 @@ public:
     void
     movePages(const QList<int> &rows, int target);
 
+    //read-only page list in document order
+    const QList<ScannedPage>&
+    pages() const;
+
     /**
      * Get page by index.
      */
@@ -126,9 +130,7 @@ public:
     int
     pageCount() const;
 
-    /**
-     * Clear all pages.
-     */
+    //reset to an empty document: remove all pages and clear unsaved state
     void
     clear();
 

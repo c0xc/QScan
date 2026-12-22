@@ -104,9 +104,9 @@ static QStringList
 documentScannerLabels(const Document &doc)
 {
     QStringList labels;
-    for (int i = 0; i < doc.pageCount(); ++i)
+    for (const ScannedPage &page : doc.pages())
     {
-        const QString description = doc.page(i).sourceDescription().trimmed();
+        const QString description = page.sourceDescription().trimmed();
         if (!description.isEmpty() && !labels.contains(description))
             labels << description;
     }
@@ -119,9 +119,9 @@ static QStringList
 documentScanBackends(const Document &doc)
 {
     QStringList backends;
-    for (int i = 0; i < doc.pageCount(); ++i)
+    for (const ScannedPage &page : doc.pages())
     {
-        const QString backend = doc.page(i).backendKind().trimmed();
+        const QString backend = page.backendKind().trimmed();
         if (!backend.isEmpty() && !backends.contains(backend))
             backends << backend;
     }

@@ -199,6 +199,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_scan_session_params_valid(false),
             m_job_request_pending(false),
             m_wait_cursor_active(false),
+            m_act_reset(0),
             m_act_about(0)
 {
     resize(1200, 700);
@@ -422,6 +423,13 @@ MainWindow::createActions()
     connect(m_act_save, SIGNAL(triggered()),
             this, SLOT(onSaveClicked()));
 
+    m_act_reset = new QAction(tr("&Reset Document"), this);
+    m_act_reset->setShortcut(QKeySequence(QKeySequence::New));
+    m_act_reset->setToolTip(tr("Reset document [%1]")
+        .arg(m_act_reset->shortcut().toString(QKeySequence::NativeText)));
+    connect(m_act_reset, SIGNAL(triggered()),
+            this, SLOT(onResetDocumentRequested()));
+
     m_act_quit = new QAction(tr("&Quit"), this);
     m_act_quit->setToolTip(tr("Close QScan"));
     connect(m_act_quit, SIGNAL(triggered()),
@@ -462,6 +470,7 @@ MainWindow::createToolbar()
     menu->addAction(m_act_cancel);
     menu->addSeparator();
     menu->addAction(m_act_save);
+    menu->addAction(m_act_reset);
     menu->addSeparator();
     menu->addAction(m_act_about);
     menu->addSeparator();
@@ -695,6 +704,9 @@ MainWindow::updateActionButtons()
     //Save waits for a first page
     if (m_act_save)
         m_act_save->setEnabled(m_document && m_document->pageCount() > 0);
+
+    if (m_act_reset)
+        m_act_reset->setEnabled(m_document && m_document->pageCount() > 0 && !buttons_locked);
 
     //Suggestion glow marks the next step; one button at a time
     if (m_toolbar)
@@ -1224,6 +1236,49 @@ void
 MainWindow::onSaveClicked()
 {
     saveDocument();
+}
+
+void
+MainWindow::onResetDocumentRequested()
+{
+    if (!m_document || m_document->pageCount() == 0)
+        return;
+
+    if (m_document->hasUnsavedChanges())
+    {
+        const QMessageBox::StandardButton answer = QMessageBox::question(this,
+            tr("Unsaved Changes"),
+            tr("The document has unsaved changes.\nSave before resetting?"),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+
+        if (answer == QMessageBox::Cancel)
+            return;
+        if (answer == QMessageBox::Save && !saveDocument())
+            return;
+    }
+    else
+    {
+        const QMessageBox::StandardButton answer = QMessageBox::question(this,
+            tr("Reset Document"),
+            tr("Discard all pages and reset the document?"),
+            QMessageBox::Yes | QMessageBox::Cancel);
+
+        if (answer != QMessageBox::Yes)
+            return;
+    }
+
+    m_document->clear();
+    m_current_page_index = -1;
+    m_crop_mode = ScanControlPanel::CropOff;
+
+    if (m_control_panel)
+        m_control_panel->setCropMode(m_crop_mode);
+    if (m_page_list)
+        m_page_list->refresh();
+    if (m_preview)
+        m_preview->showPlaceholder();
+
+    updateStatusBar();
 }
 
 bool
