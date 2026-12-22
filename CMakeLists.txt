@@ -331,4 +331,10 @@ set_target_properties(qscan-sane-helper PROPERTIES
 target_link_libraries(qscan-sane-helper ${CMAKE_DL_LIBS})
 
 # Installation
-install(TARGETS qscan qscan-sane-helper DESTINATION bin)
+install(TARGETS qscan DESTINATION bin)
+
+# AppImage bundles the helper from the build tree; the native binary does not use it
+option(QSCAN_INSTALL_SANE_HELPER "Install SANE isolation helper" OFF)
+if(QSCAN_INSTALL_SANE_HELPER)
+    install(TARGETS qscan-sane-helper DESTINATION bin)
+endif()

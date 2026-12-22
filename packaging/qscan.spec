@@ -75,7 +75,6 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/qscan.desktop
 %files
 %license LICENSE.txt
 %{_bindir}/qscan
-%{_bindir}/qscan-sane-helper
 %{_datadir}/applications/qscan.desktop
 %{_datadir}/icons/hicolor/256x256/apps/qscan.png
 
