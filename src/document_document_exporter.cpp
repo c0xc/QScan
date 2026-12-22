@@ -562,6 +562,7 @@ DocumentExporter::exportToPDF(const QString &path)
 {
     m_last_error.clear();
 
+    //Reject empty documents and missing first page before creating a writer
     if (m_document.pageCount() <= 0)
     {
         m_last_error = QStringLiteral("No pages to export");
@@ -584,6 +585,7 @@ DocumentExporter::exportToPDF(const QString &path)
         return false;
     }
 
+    //Temp file beside target so the final rename replaces it atomically
     QTemporaryFile tmp(out_dir.filePath(QStringLiteral("qscan_export_XXXXXX.pdf")));
     tmp.setAutoRemove(false);
     if (!tmp.open())
@@ -595,6 +597,8 @@ DocumentExporter::exportToPDF(const QString &path)
     tmp.close();
 
     QPdfWriter writer(tmp_path);
+
+    //Title from filename or fixed setter; author only when set
     const QString title = m_auto_title ? out_info.completeBaseName() : m_title;
     const QString author = m_author.trimmed();
     writer.setCreator(m_document.creatorProgram());
@@ -623,6 +627,8 @@ DocumentExporter::exportToPDF(const QString &path)
     }
 
     bool first = true;
+
+    //Draw each page centered on white at its own physical size
     for (int i = 0; i < m_document.pageCount(); i++)
     {
         const ScannedPage &page = m_document.page(i);
@@ -670,6 +676,7 @@ DocumentExporter::exportToPDF(const QString &path)
 
     painter.end();
 
+    //QPDF injects extra metadata; on failure keep the QPdfWriter output
 #ifdef HAVE_QPDF
     {
         QString qpdf_err;
@@ -736,6 +743,11 @@ DocumentExporter::exportToTIFF(const QString &path)
         return false;
     }
 
+    //Document-wide string tags repeat on every page IFD
+    const QString title = m_auto_title ? out_info.completeBaseName() : m_title;
+    const QString author = m_author.trimmed();
+    const QString software = m_document.creatorProgram().trimmed();
+
     ::TIFF *tiff_file = TIFFOpen(path.toLocal8Bit().constData(), "w");
     if (!tiff_file)
     {
@@ -743,6 +755,7 @@ DocumentExporter::exportToTIFF(const QString &path)
         return false;
     }
 
+    //Each page becomes one directory in the same TIFF file
     for (int i = 0; i < m_document.pageCount(); ++i)
     {
         const ScannedPage &page = m_document.page(i);
@@ -766,6 +779,7 @@ DocumentExporter::exportToTIFF(const QString &path)
             return false;
         }
 
+        //One IFD per page with 8-bit gray or RGB LZW samples
         const uint32_t width = (uint32_t)image.width();
         const uint32_t height = (uint32_t)image.height();
         const uint16_t samples_per_pixel = grayscale ? 1 : 3;
@@ -780,10 +794,27 @@ DocumentExporter::exportToTIFF(const QString &path)
         TIFFSetField(tiff_file, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
         TIFFSetField(tiff_file, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);
         TIFFSetField(tiff_file, TIFFTAG_COMPRESSION, COMPRESSION_LZW);
-        TIFFSetField(tiff_file, TIFFTAG_SOFTWARE, "QScan");
         TIFFSetField(tiff_file, TIFFTAG_SUBFILETYPE, 0);
         TIFFSetField(tiff_file, TIFFTAG_PAGENUMBER, (uint16_t)i, (uint16_t)m_document.pageCount());
 
+        //Document metadata on every page IFD; omit empty values
+        if (!title.isEmpty())
+        {
+            const QByteArray title_text = title.toUtf8();
+            TIFFSetField(tiff_file, TIFFTAG_DOCUMENTNAME, title_text.constData());
+        }
+        if (!author.isEmpty())
+        {
+            const QByteArray author_text = author.toUtf8();
+            TIFFSetField(tiff_file, TIFFTAG_ARTIST, author_text.constData());
+        }
+        if (!software.isEmpty())
+        {
+            const QByteArray software_text = software.toUtf8();
+            TIFFSetField(tiff_file, TIFFTAG_SOFTWARE, software_text.constData());
+        }
+
+        //Resolution tags carry the page's effective dpi
         if (dpi > 0)
         {
             TIFFSetField(tiff_file, TIFFTAG_RESOLUTIONUNIT, RESUNIT_INCH);
@@ -791,15 +822,16 @@ DocumentExporter::exportToTIFF(const QString &path)
             TIFFSetField(tiff_file, TIFFTAG_YRESOLUTION, (float)dpi);
         }
 
+        //Per-page scan time and user-facing scanner label
         if (page.scanTime().isValid())
         {
             const QByteArray timestamp = page.scanTime().toString(QStringLiteral("yyyy:MM:dd HH:mm:ss")).toLocal8Bit();
             TIFFSetField(tiff_file, TIFFTAG_DATETIME, timestamp.constData());
         }
 
-        if (!page.sourceName().trimmed().isEmpty())
+        if (!page.sourceDescription().trimmed().isEmpty())
         {
-            const QByteArray description = page.sourceName().trimmed().toLocal8Bit();
+            const QByteArray description = page.sourceDescription().trimmed().toUtf8();
             TIFFSetField(tiff_file, TIFFTAG_IMAGEDESCRIPTION, description.constData());
         }
 
