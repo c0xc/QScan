@@ -224,6 +224,38 @@ injectPdfMetadataWithQpdf(const Document &doc,
         if (!scan_backends_text.isEmpty())
             info.replaceKey("/QScanScanBackends", pdfStr(scan_backends_text.toUtf8().toStdString()));
 
+        //Per-page scan facts on each page dictionary
+        const std::vector<QPDFObjectHandle> page_dicts = pdf.getAllPages();
+        for (int i = 0; i < doc.pageCount() && i < (int)page_dicts.size(); ++i)
+        {
+            const ScannedPage &page = doc.page(i);
+            QPDFObjectHandle page_dict = page_dicts[i];
+
+            const QString source = page.sourceDescription().trimmed();
+            if (!source.isEmpty())
+                page_dict.replaceKey("/QScanSource", pdfStr(source.toUtf8().toStdString()));
+
+            const QString scan_time = formatPdfDateUtc(page.scanTime());
+            if (!scan_time.isEmpty())
+                page_dict.replaceKey("/QScanScanTime", QPDFObjectHandle::newString(scan_time.toStdString()));
+
+            const int dpi = page.hasEffectiveResolutionDpi()
+                ? page.effectiveResolutionDpi()
+                : page.scanResolutionDpi();
+            if (dpi > 0)
+                page_dict.replaceKey("/QScanResolutionDpi", pdfStr(QString::number(dpi).toStdString()));
+
+            const QString color_mode = page.hasEffectiveColorMode()
+                ? page.effectiveColorMode().trimmed()
+                : page.scanColorMode().trimmed();
+            if (!color_mode.isEmpty())
+                page_dict.replaceKey("/QScanColorMode", pdfStr(color_mode.toUtf8().toStdString()));
+
+            const QString paper = page.reportedPaperName().trimmed();
+            if (page.hasReportedDocumentSize() && !paper.isEmpty())
+                page_dict.replaceKey("/QScanPaper", pdfStr(paper.toUtf8().toStdString()));
+        }
+
         QPDFWriter writer(pdf, out_pdf.toStdString().c_str());
         writer.setStaticID(true);
         writer.write();
