@@ -130,12 +130,8 @@ DocumentScanController::onScanStarted()
 
 void
 DocumentScanController::onPageScanned(const ScanImage &image,
-                                      int page_number,
                                       const qscan::ScanPageInfo &page_info)
 {
-    //The backend ordinal is not a document position
-    Q_UNUSED(page_number);
-
     const int index = appendAcceptedPage(image, page_info);
     if (index < 0)
         return;

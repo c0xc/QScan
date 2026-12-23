@@ -231,8 +231,8 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
     //Connect scan source signals if available
     if (m_scan_source)
     {
-        connect(m_scan_source, SIGNAL(pageScanned(const ScanImage&, int, const qscan::ScanPageInfo&)),
-            this, SLOT(onPageScanned(const ScanImage&, int, const qscan::ScanPageInfo&)));
+        connect(m_scan_source, SIGNAL(pageScanned(const ScanImage&, const qscan::ScanPageInfo&)),
+            this, SLOT(onPageScanned(const ScanImage&, const qscan::ScanPageInfo&)));
         connect(m_scan_source, &ScanSource::scanStarted, this, [this]()
         {
             setJobRequestPending(false);
@@ -1519,11 +1519,8 @@ MainWindow::keyPressEvent(QKeyEvent *event)
 }
 
 void
-MainWindow::onPageScanned(const ScanImage &image, int page_number, const qscan::ScanPageInfo &page_info)
+MainWindow::onPageScanned(const ScanImage &image, const qscan::ScanPageInfo &page_info)
 {
-    //The ordinal is a backend detail; the document position is the append point
-    Q_UNUSED(page_number);
-
     m_scan_session_has_received_page = true;
 
     const int target_index = m_document->pageCount();

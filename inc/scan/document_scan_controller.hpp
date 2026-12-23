@@ -112,10 +112,9 @@ private slots:
     void
     onScanStarted();
 
-    //Accepts one delivered result; page_number stays a backend detail
+    //Accepts one delivered result
     void
     onPageScanned(const ScanImage &image,
-                  int page_number,
                   const qscan::ScanPageInfo &page_info);
 
     //Ends the operation after its last result

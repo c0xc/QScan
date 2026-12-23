@@ -43,7 +43,7 @@ class ScannerBackend
 {
 public:
 
-    using PageCallback = std::function<bool(const ScanImage &image, int page_number, const qscan::ScanPageInfo &page_info)>;
+    using PageCallback = std::function<bool(const ScanImage &image, const qscan::ScanPageInfo &page_info)>;
 
     virtual
     ~ScannerBackend() = default;

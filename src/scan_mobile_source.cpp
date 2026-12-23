@@ -1551,7 +1551,7 @@ MobileSource::handleScanCompleted(const QString &scan_id)
         m_is_scanning = false;
         m_pending_scan_id.clear();
         Debug(QS("Scan image ready: <%s> %dx%d", CSTR(scan_id), image.width(), image.height()));
-        emit pageScanned(ScanImage::fromQImage(image), 0, page_info);
+        emit pageScanned(ScanImage::fromQImage(image), page_info);
         emit scanComplete();
     });
 }

@@ -105,7 +105,7 @@ signals:
     scanStarted();
 
     void
-    pageScanned(const ScanImage &image, int page_number, const qscan::ScanPageInfo &page_info);
+    pageScanned(const ScanImage &image, const qscan::ScanPageInfo &page_info);
 
     void
     scanComplete();

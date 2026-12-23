@@ -164,7 +164,7 @@ ScannerSource::startScan(const ScanParameters &params)
 
         if (backend)
         {
-            ok = backend->scan(params, [cancel_flag, self](const ScanImage &image, int page_number, const qscan::ScanPageInfo &page_info)
+            ok = backend->scan(params, [cancel_flag, self](const ScanImage &image, const qscan::ScanPageInfo &page_info)
             {
                 if (cancel_flag->load())
                     return false;
@@ -173,11 +173,11 @@ ScannerSource::startScan(const ScanParameters &params)
                 {
                     ScanImage copy = image;
                     const qscan::ScanPageInfo info_copy = page_info;
-                    QMetaObject::invokeMethod(self.data(), [self, copy, page_number, info_copy]()
+                    QMetaObject::invokeMethod(self.data(), [self, copy, info_copy]()
                     {
                         if (!self)
                             return;
-                        Q_EMIT self->pageScanned(copy, page_number, info_copy);
+                        Q_EMIT self->pageScanned(copy, info_copy);
                     }, Qt::QueuedConnection);
                 }
 
@@ -329,7 +329,7 @@ ScannerSource::startPreview()
         if (backend)
         {
             Debug(QS("startPreview(worker): entering backend->scan() for <%s>", CSTR(dev_name)));
-            ok = backend->scan(preview_params, [&first_page, cancel_flag](const ScanImage &image, int, const qscan::ScanPageInfo &)
+            ok = backend->scan(preview_params, [&first_page, cancel_flag](const ScanImage &image, const qscan::ScanPageInfo &)
             {
                 if (cancel_flag->load())
                     return false;

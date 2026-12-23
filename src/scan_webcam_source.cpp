@@ -217,7 +217,7 @@ WebcamSource::startScan(const ScanParameters &params)
     {
         qscan::ScanPageInfo info;
         info.backend_kind = "Webcam";
-        emit pageScanned(ScanImage::fromQImage(frame), 0, info);
+        emit pageScanned(ScanImage::fromQImage(frame), info);
         m_is_scanning = false;
         emit scanComplete();
     }

@@ -910,7 +910,7 @@ public:
                 continue;
             }
 
-            if (!on_page(image, page_number, page_info))
+            if (!on_page(image, page_info))
                 return true;
 
             page_number++;
