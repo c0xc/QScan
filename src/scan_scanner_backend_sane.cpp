@@ -1380,6 +1380,69 @@ private:
         return st == SANE_STATUS_GOOD;
     }
 
+    //setOptionInt(name, value) -> effective value, -1 on failure
+    //Writes an advertised int option matching range or word list
+    int
+    setOptionInt(const char *option_name, int value)
+    {
+        const int index = findOptionIndexByName(option_name);
+        if (index < 0)
+            return -1;
+
+        const SANE_Option_Descriptor *opt_desc = sane_get_option_descriptor(m_handle, index);
+        if (!opt_desc)
+            return -1;
+        if ((opt_desc->cap & SANE_CAP_SOFT_SELECT) == 0)
+            return -1;
+        if (opt_desc->cap & SANE_CAP_INACTIVE)
+            return -1;
+        if (opt_desc->type != SANE_TYPE_INT)
+            return -1;
+
+        if (opt_desc->constraint_type == SANE_CONSTRAINT_RANGE && opt_desc->constraint.range)
+        {
+            const SANE_Word min = opt_desc->constraint.range->min;
+            const SANE_Word max = opt_desc->constraint.range->max;
+            const SANE_Word quant = opt_desc->constraint.range->quant;
+            if (value < (int)min || value > (int)max
+                || (quant > 1 && ((SANE_Word)value - min) % quant != 0))
+                return -1;
+        }
+        else if (opt_desc->constraint_type == SANE_CONSTRAINT_WORD_LIST && opt_desc->constraint.word_list)
+        {
+            const int count = opt_desc->constraint.word_list[0];
+            bool found = false;
+            for (int j = 1; j <= count; ++j)
+            {
+                if ((int)opt_desc->constraint.word_list[j] == value)
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+                return -1;
+        }
+
+        SANE_Int v = value;
+        SANE_Status st = sane_control_option(m_handle, index, SANE_ACTION_SET_VALUE, &v, 0);
+        if (st != SANE_STATUS_GOOD)
+        {
+            Debug(QS("SANE set <%s>=%d FAILED: %s", option_name, value, sane_strstatus(st)));
+            return -1;
+        }
+
+        SANE_Int applied = 0;
+        st = sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &applied, 0);
+        if (st != SANE_STATUS_GOOD)
+        {
+            Debug(QS("SANE set <%s>=%d FAILED readback: %s", option_name, value, sane_strstatus(st)));
+            return -1;
+        }
+        Debug(QS("SANE set <%s> requested=%d effective=%d", option_name, value, (int)applied));
+        return (int)applied;
+    }
+
     //scanAreaIsValid() -> valid
     //True when the backend advertises no validity flag or reports the area valid
     bool
@@ -1606,6 +1669,60 @@ private:
                     }
                 }
             }
+            else if (strcmp(opt_desc->name, "depth") == 0)
+            {
+                //Depths storable by ScanImage
+                static const int k_depths[] = { 8, 16 };
+                m_capabilities.supported_depths.clear();
+                if (opt_desc->type == SANE_TYPE_INT && opt_desc->constraint_type == SANE_CONSTRAINT_RANGE
+                    && opt_desc->constraint.range)
+                {
+                    const SANE_Word min_depth = opt_desc->constraint.range->min;
+                    const SANE_Word max_depth = opt_desc->constraint.range->max;
+                    const SANE_Word quant_depth = opt_desc->constraint.range->quant;
+                    for (int d : k_depths)
+                    {
+                        if ((SANE_Word)d >= min_depth && (SANE_Word)d <= max_depth
+                            && (quant_depth <= 1 || ((SANE_Word)d - min_depth) % quant_depth == 0))
+                            m_capabilities.supported_depths << d;
+                    }
+                }
+                else if (opt_desc->type == SANE_TYPE_INT
+                         && opt_desc->constraint_type == SANE_CONSTRAINT_WORD_LIST
+                         && opt_desc->constraint.word_list)
+                {
+                    const int count = opt_desc->constraint.word_list[0];
+                    for (int d : k_depths)
+                    {
+                        for (int j = 1; j <= count; ++j)
+                        {
+                            if ((int)opt_desc->constraint.word_list[j] == d)
+                            {
+                                m_capabilities.supported_depths << d;
+                                break;
+                            }
+                        }
+                    }
+                }
+                else if (opt_desc->type == SANE_TYPE_STRING
+                         && opt_desc->constraint_type == SANE_CONSTRAINT_STRING_LIST
+                         && opt_desc->constraint.string_list)
+                {
+                    for (int d : k_depths)
+                    {
+                        for (int j = 0; opt_desc->constraint.string_list[j] != 0; ++j)
+                        {
+                            bool ok = false;
+                            const int listed = QString::fromLatin1(opt_desc->constraint.string_list[j]).trimmed().toInt(&ok);
+                            if (ok && listed == d)
+                            {
+                                m_capabilities.supported_depths << d;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
 
             //detect explicit duplex option if present (some backends expose a separate option)
             else if (strstr(opt_desc->name, "duplex") != nullptr || strstr(opt_desc->name, "Duplex") != nullptr)
@@ -1690,8 +1807,8 @@ private:
         if (!m_handle)
             return;
 
-        Debug(QS("SANE scan params: resolution=%d mode=<%s> area=%fx%f auto=%d",
-                 params.resolution, CSTR(params.color_mode),
+        Debug(QS("SANE scan params: resolution=%d mode=<%s> depth=%d area=%fx%f auto=%d",
+                 params.resolution, CSTR(params.color_mode), params.depth,
                  params.scan_area.width(), params.scan_area.height(),
                  (int)params.auto_page_size));
 
@@ -1817,6 +1934,30 @@ private:
                         if (getOptionString(SANE_NAME_SCAN_MODE, applied_mode))
                             Debug(QS("SANE set mode requested=<%s> effective=<%s>",
                                      buf, CSTR(applied_mode)));
+                    }
+                }
+            }
+            else if (strcmp(opt_desc->name, "depth") == 0)
+            {
+                if (params.depth <= 0)
+                    continue;
+                if (opt_desc->cap & SANE_CAP_INACTIVE)
+                    continue;
+
+                if (opt_desc->type == SANE_TYPE_INT)
+                {
+                    setOptionInt("depth", params.depth);
+                }
+                else if (opt_desc->type == SANE_TYPE_STRING
+                         && opt_desc->constraint_type == SANE_CONSTRAINT_STRING_LIST)
+                {
+                    const QString requested = QString::number(params.depth);
+                    if (setOptionString("depth", requested))
+                    {
+                        QString applied;
+                        if (getOptionString("depth", applied))
+                            Debug(QS("SANE set depth requested=%d effective=<%s>",
+                                     params.depth, CSTR(applied)));
                     }
                 }
             }

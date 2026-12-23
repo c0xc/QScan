@@ -1303,7 +1303,12 @@ MainWindow::saveDocument()
     QFileDialog dialog(this, tr("Save Document"), defaultSavePath());
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setFileMode(QFileDialog::AnyFile);
-    dialog.setNameFilters(QStringList() << pdf_filter << tiff_filter << png_filter << jpeg_filter);
+    QStringList filters;
+    filters << pdf_filter;
+    if (DocumentExporter::supportsFormat(DocumentExporter::TIFF))
+        filters << tiff_filter;
+    filters << png_filter << jpeg_filter;
+    dialog.setNameFilters(filters);
     dialog.selectNameFilter(pdf_filter);
 
     if (dialog.exec() != QDialog::Accepted)
@@ -1338,6 +1343,12 @@ MainWindow::saveDocument()
     //Select exporter module
     DocumentExporter::ExportFormat format;
     if (!formatFromSuffix(suffix, format))
+    {
+        QMessageBox::warning(this, tr("Save"),
+            tr("Unsupported file type: %1").arg(suffix));
+        return false;
+    }
+    if (!DocumentExporter::supportsFormat(format))
     {
         QMessageBox::warning(this, tr("Save"),
             tr("Unsupported file type: %1").arg(suffix));

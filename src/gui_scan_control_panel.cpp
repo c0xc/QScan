@@ -124,6 +124,7 @@ ScanControlPanel::setCapabilities(const ScanCapabilities &caps)
     QSignalBlocker page_size_blocker(m_page_size_combo);
     QSignalBlocker adf_blocker(m_adf_checkbox);
     QSignalBlocker duplex_blocker(m_duplex_checkbox);
+    QSignalBlocker depth_blocker(m_depth_combo);
 
     //Show/hide entire scan settings group based on capability
     m_scan_settings_group->setVisible(caps.supports_scan_settings);
@@ -135,6 +136,9 @@ ScanControlPanel::setCapabilities(const ScanCapabilities &caps)
 
         //Update color mode combo
         populateColorModes();
+
+        //Update depth combo
+        populateDepths();
 
         //Update page size combo
         populatePageSizes();
@@ -171,6 +175,8 @@ ScanControlPanel::setCapabilities(const ScanCapabilities &caps)
         //Duplex only makes sense with ADF
         onAdfToggled(m_adf_checkbox->isChecked());
     }
+
+    updateDepthVisibility();
 }
 
 ScanParameters
@@ -235,12 +241,18 @@ ScanControlPanel::getScanParameters() const
     params.brightness = brightnessAdjustment();
     params.contrast = contrastAdjustment();
 
+    //Depth only applies to color and gray scans
+    const int depth = m_depth_combo->currentData().toInt();
+    params.depth = (params.color_mode != QStringLiteral("BW") && depth > 0) ? depth : 0;
+
     return params;
 }
 
 void
 ScanControlPanel::setScanParameters(const ScanParameters &params)
 {
+    QSignalBlocker depth_blocker(m_depth_combo);
+
     const int resolution_index = m_resolution_combo->findData(params.resolution);
     if (resolution_index >= 0)
         m_resolution_combo->setCurrentIndex(resolution_index);
@@ -252,6 +264,9 @@ ScanControlPanel::setScanParameters(const ScanParameters &params)
         color_index = m_color_mode_combo->findText(QStringLiteral("BW"));
     if (color_index >= 0)
         m_color_mode_combo->setCurrentIndex(color_index);
+
+    const int depth_index = params.depth > 0 ? m_depth_combo->findData(params.depth) : 0;
+    m_depth_combo->setCurrentIndex(depth_index >= 0 ? depth_index : 0);
 
     if (m_capabilities.supports_auto_feed)
         m_adf_checkbox->setChecked(params.use_adf);
@@ -324,6 +339,7 @@ ScanControlPanel::setScanControlsEnabled(bool enabled)
     m_adf_checkbox->setEnabled(enabled && m_capabilities.supports_auto_feed);
     m_duplex_checkbox->setEnabled(enabled && m_capabilities.supports_duplex && m_adf_checkbox->isChecked());
     m_color_mode_combo->setEnabled(enabled);
+    m_depth_combo->setEnabled(enabled);
     m_advanced_button->setEnabled(enabled);
     m_page_size_combo->setEnabled(enabled);
     if (m_brightness_slider) m_brightness_slider->setEnabled(enabled);
@@ -448,6 +464,15 @@ ScanControlPanel::setupUi()
     connect(m_color_mode_combo, SIGNAL(currentIndexChanged(int)),
             this, SLOT(onScanSettingChanged()));
     form_layout->addRow(tr("Color Mode:"), m_color_mode_combo);
+
+    //Depth
+    m_depth_combo = new QComboBox;
+    connect(m_depth_combo, SIGNAL(currentIndexChanged(int)),
+            this, SLOT(onScanSettingChanged()));
+    m_depth_label = new QLabel(tr("Depth:"));
+    form_layout->addRow(m_depth_label, m_depth_combo);
+    m_depth_label->setVisible(false);
+    m_depth_combo->setVisible(false);
 
     //ADF checkbox
     m_adf_checkbox = new QCheckBox(tr("Scan from feeder (ADF)"));
@@ -724,6 +749,24 @@ ScanControlPanel::populateColorModes()
 }
 
 void
+ScanControlPanel::populateDepths()
+{
+    m_depth_combo->clear();
+    m_depth_combo->addItem(tr("Device default"), 0);
+    foreach (int depth, m_capabilities.supported_depths)
+        m_depth_combo->addItem(tr("%1 bit").arg(depth), depth);
+}
+
+void
+ScanControlPanel::updateDepthVisibility()
+{
+    const bool show_depth = m_capabilities.supported_depths.size() > 1
+        && m_color_mode_combo->currentText() != QStringLiteral("BW");
+    m_depth_label->setVisible(show_depth);
+    m_depth_combo->setVisible(show_depth);
+}
+
+void
 ScanControlPanel::populatePageSizes()
 {
     m_page_size_combo->clear();
@@ -837,6 +880,13 @@ ScanControlPanel::restoreScanSettings()
 
     if (m_capabilities.supports_duplex)
         m_duplex_checkbox->setChecked(deviceSetting("scanner_scan", "duplex", false).toBool());
+
+    if (m_capabilities.supported_depths.size() > 1)
+    {
+        const int saved_depth = deviceSetting("scanner_scan", "depth", 0).toInt();
+        const int depth_index = saved_depth > 0 ? m_depth_combo->findData(saved_depth) : -1;
+        m_depth_combo->setCurrentIndex(depth_index >= 0 ? depth_index : 0);
+    }
 }
 
 void
@@ -846,6 +896,7 @@ ScanControlPanel::saveScanSettings() const
     setDeviceSetting("scanner_scan", "color_mode", m_color_mode_combo->currentText());
     setDeviceSetting("scanner_scan", "adf", m_adf_checkbox->isChecked());
     setDeviceSetting("scanner_scan", "duplex", m_duplex_checkbox->isChecked());
+    setDeviceSetting("scanner_scan", "depth", m_depth_combo->currentData().toInt());
     setDeviceSetting("scanner_scan", "page_size", m_page_size_combo->itemData(
         m_page_size_combo->currentIndex(), PageSizeNameRole).toString());
     setDeviceSetting("scanner_scan", "brightness", brightnessAdjustment());
@@ -873,6 +924,7 @@ ScanControlPanel::setDeviceSetting(const char *group, const char *name, const QV
 void
 ScanControlPanel::onScanSettingChanged()
 {
+    updateDepthVisibility();
     saveScanSettings();
 }
 

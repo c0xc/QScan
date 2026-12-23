@@ -326,6 +326,25 @@ DocumentExporter::setAutoTitle(bool auto_named)
     m_auto_title = auto_named;
 }
 
+bool
+DocumentExporter::supportsFormat(ExportFormat format)
+{
+    switch (format)
+    {
+        case TIFF:
+#ifdef HAVE_TIFF
+            return true;
+#else
+            return false;
+#endif
+        case JPG:
+        case PNG:
+        case PDF:
+            return true;
+    }
+    return false;
+}
+
 QList<DocumentExporter::PageExportTarget>
 DocumentExporter::plannedPageTargets(ExportFormat format,
                                      const QList<int> &page_indexes) const
@@ -570,8 +589,6 @@ DocumentExporter::writePngFile(const ScanImage &image,
                  PNG_INTERLACE_NONE,
                  PNG_COMPRESSION_TYPE_DEFAULT,
                  PNG_FILTER_TYPE_DEFAULT);
-    if (image.bitsPerSample() == 16)
-        png_set_swap(png);
 
     //Text metadata and ICC travel inside the PNG chunks
     QByteArray software = m_document.creatorProgram().toUtf8();
@@ -610,6 +627,8 @@ DocumentExporter::writePngFile(const ScanImage &image,
 
     //Rows go straight from stored samples into the encoder
     png_write_info(png, info);
+    if (image.bitsPerSample() == 16)
+        png_set_swap(png);
     for (int y = 0; y < image.height(); ++y)
         png_write_row(png, const_cast<png_bytep>(image.constScanLine(y)));
     png_write_end(png, info);

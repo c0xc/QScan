@@ -90,6 +90,10 @@ public:
     QList<PageExportTarget>
     allPageTargets(ExportFormat format) const;
 
+    //True when format is compiled into exporter
+    static bool
+    supportsFormat(ExportFormat format);
+
     //Whole document into output_path; SingleFile only
     bool
     exportToPDF();

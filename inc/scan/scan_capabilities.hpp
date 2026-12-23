@@ -43,6 +43,7 @@ struct ScanCapabilities
     bool supports_scan_settings;
     QList<int> supported_resolutions;
     QStringList supported_color_modes;
+    QList<int> supported_depths; //Bits per sample advertised by device
     QStringList supported_input_sources;
     QStringList supported_scan_sides;
     QSizeF max_scan_area;
@@ -77,6 +78,7 @@ struct ScanParameters
 {
     int resolution;
     QString color_mode;
+    int depth; //0 keeps device default
     QSizeF scan_area;
     bool use_adf;
     bool use_duplex;
@@ -90,6 +92,7 @@ struct ScanParameters
     ScanParameters()
         : resolution(300) //typical default for document scans
         , color_mode("Color")
+        , depth(0)
         , scan_area(210.0, 297.0) //A4 portrait in mm
         , use_adf(false)
         , use_duplex(false)

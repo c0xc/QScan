@@ -141,6 +141,8 @@ private:
     QCheckBox *m_duplex_checkbox;
     QCheckBox *m_skip_blank_checkbox;
     QComboBox *m_color_mode_combo;
+    QComboBox *m_depth_combo;
+    QLabel *m_depth_label;
     QPushButton *m_advanced_button;
 
     //Advanced scan settings
@@ -179,6 +181,12 @@ private:
 
     void
     populateColorModes();
+
+    void
+    populateDepths();
+
+    void
+    updateDepthVisibility();
 
     void
     populatePageSizes();
