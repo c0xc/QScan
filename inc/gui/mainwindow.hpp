@@ -83,7 +83,7 @@ private slots:
     onAboutRequested();
 
     void
-    onPageScanned(const QImage &image, int page_number, const qscan::ScanPageInfo &page_info);
+    onPageScanned(const ScanImage &image, int page_number, const qscan::ScanPageInfo &page_info);
 
     void
     onScanComplete();

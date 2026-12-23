@@ -27,6 +27,11 @@
 #include "document/document.hpp"
 #include "document/scannedpage.hpp"
 
+#ifdef HAVE_JPEG
+struct jpeg_common_struct;
+struct jpeg_compress_struct;
+#endif
+
 /**
  * Handles exporting scanned documents to various formats.
  * Abstracts the export mechanism to allow swapping backends.
@@ -141,6 +146,38 @@ private:
                 const QString &path,
                 const QString &format,
                 const ScannedPage &page);
+
+#ifdef HAVE_PNG
+    //Writes stored samples at their stored bit depth
+    bool
+    writePngFile(const ScanImage &image,
+                 const ScannedPage &page,
+                 const QString &path);
+#endif
+
+#ifdef HAVE_JPEG
+    //Baseline JPEG is 8-bit; 16-bit samples reduce per row
+    bool
+    writeJpegFile(const ScanImage &image,
+                  const ScannedPage &page,
+                  const QString &path);
+
+    //ICC profile travels in APP2 ICC_PROFILE chunks
+    static void
+    writeJpegIcc(jpeg_compress_struct &cinfo,
+                 const QByteArray &icc);
+
+    //libjpeg error exit; longjmps back into writeJpegFile's setjmp
+    static void
+    jpegErrorExit(jpeg_common_struct *cinfo);
+
+    static uchar
+    sample16To8Bit(quint16 value);
+#endif
+
+    //True when this build compiles a direct encoder for the format
+    static bool
+    hasDirectEncoder(ExportFormat format);
 
     bool
     writePageImage(int page_index,

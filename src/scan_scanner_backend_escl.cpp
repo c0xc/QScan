@@ -370,7 +370,7 @@ public:
             page_info.backend_details.insert(QStringLiteral("escl.page_number"), page);
             if (res_used > 0)
                 page_info.backend_details.insert(QStringLiteral("escl.resolution_used"), res_used);
-            if (!on_page(img, page, page_info))
+            if (!on_page(ScanImage::fromQImage(img), page, page_info))
             {
                 stop_requested = true;
                 break;

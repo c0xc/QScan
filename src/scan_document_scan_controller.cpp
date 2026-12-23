@@ -129,7 +129,7 @@ DocumentScanController::onScanStarted()
 }
 
 void
-DocumentScanController::onPageScanned(const QImage &image,
+DocumentScanController::onPageScanned(const ScanImage &image,
                                       int page_number,
                                       const qscan::ScanPageInfo &page_info)
 {
@@ -179,7 +179,7 @@ DocumentScanController::onScanError(const QString &message)
 }
 
 int
-DocumentScanController::appendAcceptedPage(const QImage &image,
+DocumentScanController::appendAcceptedPage(const ScanImage &image,
                                            const qscan::ScanPageInfo &page_info)
 {
     if (!m_document || image.isNull())

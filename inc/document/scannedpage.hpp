@@ -30,6 +30,8 @@
 #include <QVariantMap>
 #include <QPolygonF>
 
+#include "processing/scan_image.hpp"
+
 /**
  * Represents a single scanned page with its image and metadata.
  * Stores the raw image plus transformation info (rotation, crop, scan adjustments).
@@ -50,6 +52,8 @@ public:
 
     ScannedPage(const QImage &img);
 
+    ScannedPage(const ScanImage &img);
+
     //stable id, assigned once at creation
     quint64
     id() const;
@@ -66,16 +70,34 @@ public:
     void
     setImage(const QImage &img);
 
+    void
+    setImage(const ScanImage &img);
+
     //Optional: keep an unmodified original image for camera input
     //This is stored to avoid throwing away raw data too early
     void
     setOriginalImage(const QImage &img);
+
+    void
+    setOriginalImage(const ScanImage &img);
 
     bool
     hasOriginalImage() const;
 
     QImage
     originalImage() const;
+
+    //Full-depth stored original; empty when absent
+    const ScanImage &
+    originalScanImage() const;
+
+    //Full-depth stored page image
+    const ScanImage &
+    rawScanImage() const;
+
+    //Full-depth page with rotation, adjustments, crop
+    ScanImage
+    processedScanImage() const;
 
     void
     setCameraDocumentCorners(const QPolygonF &corners, double confidence);
@@ -348,8 +370,8 @@ public:
 private:
 
     quint64 m_id; //TODO uuid
-    QImage m_image;
-    QImage m_original_image;
+    ScanImage m_image;
+    ScanImage m_original_image;
     QPolygonF m_camera_document_corners;
     double m_camera_document_confidence;
     int m_rotation;         //0, 90, 180, 270

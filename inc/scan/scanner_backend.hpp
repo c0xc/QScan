@@ -26,6 +26,7 @@
 #include <QString>
 #include <QSizeF>
 
+#include "processing/scan_image.hpp"
 #include "scan/scan_capabilities.hpp"
 #include "scan/scan_page_info.hpp"
 
@@ -42,7 +43,7 @@ class ScannerBackend
 {
 public:
 
-    using PageCallback = std::function<bool(const QImage &image, int page_number, const qscan::ScanPageInfo &page_info)>;
+    using PageCallback = std::function<bool(const ScanImage &image, int page_number, const qscan::ScanPageInfo &page_info)>;
 
     virtual
     ~ScannerBackend() = default;

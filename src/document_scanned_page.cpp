@@ -18,10 +18,6 @@
 **
 ****************************************************************************/
 
-#include <QColorSpace>
-#include <QMetaEnum>
-#include <QTransform>
-
 #include "document/scannedpage.hpp"
 #include "processing/blank_page_detector.hpp"
 #include "processing/page_renderer.hpp"
@@ -34,34 +30,8 @@ nextPageId()
 }
 
 ScannedPage::ScannedPage()
-           : m_id(nextPageId()),
-             m_rotation(0),
-             m_crop_rect(0.0, 0.0, 1.0, 1.0),
-                         m_crop_mode(CropOff),
-             m_has_pending_crop(false),
-             m_pending_crop_rect(0.0, 0.0, 1.0, 1.0),
-             m_lock_pending_crop(false),
-             m_auto_crop_applied(false),
-             m_scan_resolution_dpi(0),
-             m_scan_brightness(0),
-             m_scan_contrast(0),
-             m_scan_area_mm(),
-             m_auto_page_size(false),
-             m_detect_page_size(false),
-             m_used_adf(false),
-             m_used_duplex(false),
-             m_reported_document_size_valid(false),
-             m_reported_document_size_mm(),
-             m_reported_paper_name(),
-             m_backend_kind(),
-             m_backend_details(),
-             m_effective_resolution_valid(false),
-             m_effective_resolution_dpi(0),
-             m_effective_color_mode_valid(false),
-             m_effective_color_mode()
+           : ScannedPage(ScanImage())
 {
-    m_camera_document_confidence = 0.0;
-    m_scan_time = QDateTime::currentDateTime();
 }
 
 quint64
@@ -71,12 +41,17 @@ ScannedPage::id() const
 }
 
 ScannedPage::ScannedPage(const QImage &img)
+           : ScannedPage(ScanImage::fromQImage(img))
+{
+}
+
+ScannedPage::ScannedPage(const ScanImage &img)
            : m_id(nextPageId()),
              m_image(img),
              m_camera_document_confidence(0.0),
              m_rotation(0),
              m_crop_rect(0.0, 0.0, 1.0, 1.0),
-                         m_crop_mode(CropOff),
+             m_crop_mode(CropOff),
              m_has_pending_crop(false),
              m_pending_crop_rect(0.0, 0.0, 1.0, 1.0),
              m_lock_pending_crop(false),
@@ -117,11 +92,23 @@ ScannedPage::autoCropApplied() const
 void
 ScannedPage::setImage(const QImage &img)
 {
+    m_image = ScanImage::fromQImage(img);
+}
+
+void
+ScannedPage::setImage(const ScanImage &img)
+{
     m_image = img;
 }
 
 void
 ScannedPage::setOriginalImage(const QImage &img)
+{
+    m_original_image = ScanImage::fromQImage(img);
+}
+
+void
+ScannedPage::setOriginalImage(const ScanImage &img)
 {
     m_original_image = img;
 }
@@ -135,13 +122,31 @@ ScannedPage::hasOriginalImage() const
 QImage
 ScannedPage::originalImage() const
 {
+    return PageRenderer::displayImage(m_original_image);
+}
+
+const ScanImage &
+ScannedPage::originalScanImage() const
+{
     return m_original_image;
+}
+
+const ScanImage &
+ScannedPage::rawScanImage() const
+{
+    return m_image;
 }
 
 QImage
 ScannedPage::rawImage() const
 {
-    return m_image;
+    return PageRenderer::displayImage(m_image);
+}
+
+ScanImage
+ScannedPage::processedScanImage() const
+{
+    return PageRenderer::renderProcessedScanImage(*this);
 }
 
 QImage
@@ -215,7 +220,7 @@ ScannedPage::pixelSize() const
 int
 ScannedPage::imageDepthBits() const
 {
-    return m_image.depth();
+    return m_image.bitsPerSample() * m_image.channelCount();
 }
 
 int
@@ -227,7 +232,7 @@ ScannedPage::bytesPerLine() const
 bool
 ScannedPage::hasAlphaChannel() const
 {
-    return m_image.hasAlphaChannel();
+    return false;
 }
 
 bool
@@ -239,68 +244,33 @@ ScannedPage::isGrayscale() const
 int
 ScannedPage::imageFormat() const
 {
-    return (int)m_image.format();
+    return (int)PageRenderer::displayImage(m_image).format();
 }
 
 QString
 ScannedPage::imageFormatName() const
 {
-    switch (m_image.format())
-    {
-        case QImage::Format_Invalid: return QStringLiteral("Invalid");
-        case QImage::Format_Mono: return QStringLiteral("Mono");
-        case QImage::Format_MonoLSB: return QStringLiteral("MonoLSB");
-        case QImage::Format_Indexed8: return QStringLiteral("Indexed8");
-        case QImage::Format_RGB32: return QStringLiteral("RGB32");
-        case QImage::Format_ARGB32: return QStringLiteral("ARGB32");
-        case QImage::Format_ARGB32_Premultiplied: return QStringLiteral("ARGB32_Premultiplied");
-        case QImage::Format_RGB16: return QStringLiteral("RGB16");
-        case QImage::Format_RGB888: return QStringLiteral("RGB888");
-        case QImage::Format_RGBX8888: return QStringLiteral("RGBX8888");
-        case QImage::Format_RGBA8888: return QStringLiteral("RGBA8888");
-        case QImage::Format_RGBA8888_Premultiplied: return QStringLiteral("RGBA8888_Premultiplied");
-        case QImage::Format_Grayscale8: return QStringLiteral("Grayscale8");
-        case QImage::Format_Grayscale16: return QStringLiteral("Grayscale16");
-        case QImage::Format_BGR888: return QStringLiteral("BGR888");
-        default: break;
-    }
+    if (m_image.isNull())
+        return QStringLiteral("Invalid");
 
-    return QStringLiteral("Format(%1)").arg((int)m_image.format());
+    QString name = m_image.isGrayscale() ? QStringLiteral("Gray") : QStringLiteral("RGB");
+    name += QString::number(m_image.bitsPerSample());
+    return name;
 }
 
 QString
 ScannedPage::imageColorSummary() const
 {
-    QString cs;
-    if (m_image.colorSpace().isValid())
-    {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        cs = m_image.colorSpace().description();
-#else
-        const QColorSpace space = m_image.colorSpace();
+    const QString cs = m_image.hasIccProfile()
+        ? QStringLiteral("embedded-%1-bytes").arg(m_image.iccProfile().size())
+        : QStringLiteral("N/A");
 
-        const QMetaEnum prim_enum = QMetaEnum::fromType<QColorSpace::Primaries>();
-        const char *prim_key = prim_enum.valueToKey((int)space.primaries());
-
-        const QMetaEnum tf_enum = QMetaEnum::fromType<QColorSpace::TransferFunction>();
-        const char *tf_key = tf_enum.valueToKey((int)space.transferFunction());
-
-        const QString prim = prim_key ? QString::fromLatin1(prim_key) : QStringLiteral("Primaries(?)");
-        const QString tf = tf_key ? QString::fromLatin1(tf_key) : QStringLiteral("TransferFunction(?)");
-
-        cs = QStringLiteral("%1/%2").arg(prim, tf);
-#endif
-    }
-    if (cs.isEmpty())
-        cs = QStringLiteral("N/A");
-
-    return QStringLiteral("%1×%2 px · %3 bpp · %4 · alpha:%5 · gray:%6 · cs:%7")
+    return QStringLiteral("%1×%2 px · %3 bits/sample · %4 channels · %5 · icc:%6")
         .arg(m_image.width())
         .arg(m_image.height())
-        .arg(m_image.depth())
+        .arg(m_image.bitsPerSample())
+        .arg(m_image.channelCount())
         .arg(imageFormatName())
-        .arg(m_image.hasAlphaChannel() ? QStringLiteral("yes") : QStringLiteral("no"))
-        .arg(m_image.isGrayscale() ? QStringLiteral("yes") : QStringLiteral("no"))
         .arg(cs);
 }
 

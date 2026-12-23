@@ -18,12 +18,14 @@
 **
 ****************************************************************************/
 
+#include <QColorSpace>
 #include <QtMath>
 
 #include <QImage>
 #include <QPolygonF>
 #include <QRgb>
 #include <QTransform>
+#include <cstring>
 
 #include "document/scannedpage.hpp"
 #include "processing/page_renderer.hpp"
@@ -211,41 +213,129 @@ clampAdjustmentValue(int value)
 static QImage
 baseImageForThumbnail(const ScannedPage &page)
 {
-    return page.hasOriginalImage() ? page.originalImage() : page.rawImage();
+    const ScanImage &base = page.hasOriginalImage()
+        ? page.originalScanImage()
+        : page.rawScanImage();
+    return PageRenderer::displayImage(base);
 }
 
 } //namespace
 
-QImage
-PageRenderer::renderEditImage(const ScannedPage &page)
+ScanImage
+PageRenderer::applyCropNormScan(const ScanImage &input, const QRectF &crop_norm)
 {
-    const QImage base = page.hasOriginalImage() ? page.originalImage() : page.rawImage();
-    if (base.isNull())
+    if (input.isNull())
+        return ScanImage();
+
+    const QRectF u = unitRect();
+    if (!crop_norm.isValid() || crop_norm.isNull() || crop_norm == u)
+        return input;
+
+    const QRectF clamped = cropRectNormClamped(crop_norm);
+    if (clamped == u)
+        return input;
+
+    const int x = (int)qRound(clamped.x() * (qreal)input.width());
+    const int y = (int)qRound(clamped.y() * (qreal)input.height());
+    const int w = (int)qRound(clamped.width() * (qreal)input.width());
+    const int h = (int)qRound(clamped.height() * (qreal)input.height());
+
+    const QRect r = QRect(x, y, w, h).intersected(QRect(0, 0, input.width(), input.height()));
+    if (!r.isValid() || r.isNull())
+        return input;
+
+    return input.cropped(r);
+}
+
+uchar
+PageRenderer::sample16ToDisplay(quint16 value)
+{
+    return (uchar)(((int)value + 128) / 257);
+}
+
+void
+PageRenderer::assignIccTag(QImage &image, const QByteArray &icc)
+{
+    if (icc.isEmpty() || image.isNull())
+        return;
+
+    const QColorSpace space = QColorSpace::fromIccProfile(icc);
+    if (space.isValid())
+        image.setColorSpace(space);
+}
+
+QImage
+PageRenderer::displayImage(const ScanImage &image)
+{
+    if (image.isNull())
         return QImage();
 
-    QImage img = applyRotation90(base, page.rotation());
+    const int channels = image.channelCount();
+    const QImage::Format format = image.isGrayscale()
+        ? QImage::Format_Grayscale8
+        : QImage::Format_RGB888;
+    QImage out(image.width(), image.height(), format);
+    if (out.isNull())
+        return QImage();
+
+    const int row_bytes = image.width() * channels;
+    if (image.bitsPerSample() == 8)
+    {
+        for (int y = 0; y < image.height(); ++y)
+            std::memcpy(out.scanLine(y), image.constScanLine(y), (size_t)row_bytes);
+    }
+    else
+    {
+        for (int y = 0; y < image.height(); ++y)
+        {
+            const quint16 *src = image.constScanLine16(y);
+            uchar *dst = out.scanLine(y);
+            const int samples = image.width() * channels;
+            for (int i = 0; i < samples; ++i)
+                dst[i] = sample16ToDisplay(src[i]);
+        }
+    }
+
+    assignIccTag(out, image.iccProfile());
+    return out;
+}
+
+ScanImage
+PageRenderer::renderEditScanImage(const ScannedPage &page)
+{
+    const ScanImage &base = page.hasOriginalImage() ? page.originalScanImage() : page.rawScanImage();
+    if (base.isNull())
+        return ScanImage();
+
+    ScanImage img = base.rotated90(page.rotation());
 
     if (page.isCameraInput() && page.autoCropApplied() && page.hasCameraDocument())
     {
         QSize rotated_size;
         const QPolygonF quad = mapPolygonRotate90(base.size(), page.cameraDocumentCorners(), page.rotation(), &rotated_size);
         Q_UNUSED(rotated_size);
-        img = applyCameraDeskew(img, quad);
+        QImage display = displayImage(img);
+        display = applyCameraDeskew(display, quad);
+        img = ScanImage::fromQImage(display);
     }
 
     return img;
 }
 
-QImage
-PageRenderer::renderPreviewImage(const ScannedPage &page)
+ScanImage
+PageRenderer::renderPreviewScanImage(const ScannedPage &page)
 {
-    return applyImageAdjustments(renderEditImage(page), page.scanBrightness(), page.scanContrast());
+    ScanImage img = renderEditScanImage(page);
+    if (img.isNull())
+        return img;
+
+    return img.adjusted(page.scanBrightness(), page.scanContrast());
 }
 
-QImage
-PageRenderer::renderProcessedImage(const ScannedPage &page)
+ScanImage
+PageRenderer::renderProcessedScanImage(const ScannedPage &page)
 {
-    QImage img = renderPreviewImage(page);
+    ScanImage img = renderPreviewScanImage(page);
     if (img.isNull())
         return img;
 
@@ -253,12 +343,27 @@ PageRenderer::renderProcessedImage(const ScannedPage &page)
         return img;
 
     if (page.isCameraInput() && page.autoCropApplied() && page.hasCameraDocument())
-    {
-        const QRectF cam_crop = suggestedCropRectNorm(page);
-        return applyCropNorm(img, cam_crop);
-    }
+        return applyCropNormScan(img, suggestedCropRectNorm(page));
 
-    return applyCropNorm(img, page.cropRect());
+    return applyCropNormScan(img, page.cropRect());
+}
+
+QImage
+PageRenderer::renderEditImage(const ScannedPage &page)
+{
+    return displayImage(renderEditScanImage(page));
+}
+
+QImage
+PageRenderer::renderPreviewImage(const ScannedPage &page)
+{
+    return displayImage(renderPreviewScanImage(page));
+}
+
+QImage
+PageRenderer::renderProcessedImage(const ScannedPage &page)
+{
+    return displayImage(renderProcessedScanImage(page));
 }
 
 QImage
@@ -323,11 +428,14 @@ PageRenderer::suggestedCropRectNorm(const ScannedPage &page)
     if (!page.hasCameraDocument())
         return unitRect();
 
-    const QImage base = page.hasOriginalImage() ? page.originalImage() : page.rawImage();
-    if (base.isNull())
+    const ScanImage &base = page.hasOriginalImage()
+        ? page.originalScanImage()
+        : page.rawScanImage();
+    const QImage display = displayImage(base);
+    if (display.isNull())
         return unitRect();
 
     QSize rotated_size;
-    const QPolygonF quad = mapPolygonRotate90(base.size(), page.cameraDocumentCorners(), page.rotation(), &rotated_size);
+    const QPolygonF quad = mapPolygonRotate90(display.size(), page.cameraDocumentCorners(), page.rotation(), &rotated_size);
     return mapQuadToSuggestedCropNorm(rotated_size, quad);
 }

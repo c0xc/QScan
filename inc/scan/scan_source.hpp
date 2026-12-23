@@ -27,6 +27,7 @@
 #include <QImage>
 #include <QSizeF>
 
+#include "processing/scan_image.hpp"
 #include "scan/scan_capabilities.hpp"
 #include "scan/scan_page_info.hpp"
 #include "scan/scanner_backend.hpp"
@@ -104,7 +105,7 @@ signals:
     scanStarted();
 
     void
-    pageScanned(const QImage &image, int page_number, const qscan::ScanPageInfo &page_info);
+    pageScanned(const ScanImage &image, int page_number, const qscan::ScanPageInfo &page_info);
 
     void
     scanComplete();

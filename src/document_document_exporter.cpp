@@ -20,6 +20,10 @@
 
 #include "document/documentexporter.hpp"
 #include "core/classlogger.hpp"
+#include "processing/page_renderer.hpp"
+
+#include <cstring>
+#include <vector>
 
 #include <QDir>
 #include <QFile>
@@ -29,6 +33,18 @@
 #include <QPdfWriter>
 #include <QStringList>
 #include <QTemporaryFile>
+
+#ifdef HAVE_PNG
+extern "C" {
+#include <png.h>
+}
+#endif
+
+#ifdef HAVE_JPEG
+extern "C" {
+#include <jpeglib.h>
+}
+#endif
 
 #if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
 #include <QPageLayout>
@@ -497,8 +513,9 @@ DocumentExporter::exportImage(const QImage &image,
 
     QImageWriter writer(path, fmt);
     writer.setText(QStringLiteral("Software"), m_document.creatorProgram());
-    if (!page.sourceName().isEmpty())
-        writer.setText(QStringLiteral("Scanner"), page.sourceName());
+    const QString source = page.sourceDescription().trimmed();
+    if (!source.isEmpty())
+        writer.setText(QStringLiteral("Scanner"), source);
     if (page.scanTime().isValid())
         writer.setText(QStringLiteral("ScanTime"), page.scanTime().toString(Qt::ISODate));
 
@@ -509,6 +526,233 @@ DocumentExporter::exportImage(const QImage &image,
     }
 
     return true;
+}
+
+#ifdef HAVE_PNG
+bool
+DocumentExporter::writePngFile(const ScanImage &image,
+                               const ScannedPage &page,
+                               const QString &path)
+{
+    FILE *fp = fopen(path.toLocal8Bit().constData(), "wb");
+    if (!fp)
+    {
+        m_last_error = QStringLiteral("Failed to open output PNG");
+        return false;
+    }
+
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    if (!png)
+    {
+        fclose(fp);
+        m_last_error = QStringLiteral("Failed to create PNG encoder");
+        return false;
+    }
+
+    //libpng reports encoder errors through longjmp after this point
+    png_infop info = png_create_info_struct(png);
+    if (!info || setjmp(png_jmpbuf(png)))
+    {
+        png_destroy_write_struct(&png, info ? &info : nullptr);
+        fclose(fp);
+        m_last_error = QStringLiteral("Failed to encode PNG");
+        return false;
+    }
+
+    //Header mirrors stored layout and bit depth; host 16-bit samples need swap
+    const int color_type = image.isGrayscale() ? PNG_COLOR_TYPE_GRAY : PNG_COLOR_TYPE_RGB;
+    png_init_io(png, fp);
+    png_set_IHDR(png, info,
+                 (png_uint_32)image.width(),
+                 (png_uint_32)image.height(),
+                 image.bitsPerSample(),
+                 color_type,
+                 PNG_INTERLACE_NONE,
+                 PNG_COMPRESSION_TYPE_DEFAULT,
+                 PNG_FILTER_TYPE_DEFAULT);
+    if (image.bitsPerSample() == 16)
+        png_set_swap(png);
+
+    //Text metadata and ICC travel inside the PNG chunks
+    QByteArray software = m_document.creatorProgram().toUtf8();
+    QByteArray scanner = page.sourceDescription().trimmed().toUtf8();
+    QByteArray scan_time = page.scanTime().isValid()
+        ? page.scanTime().toString(Qt::ISODate).toUtf8()
+        : QByteArray();
+    png_text text[3];
+    std::memset(text, 0, sizeof(text));
+    int text_count = 0;
+    text[text_count].compression = PNG_TEXT_COMPRESSION_NONE;
+    text[text_count].key = const_cast<char *>("Software");
+    text[text_count].text = software.data();
+    ++text_count;
+    if (!scanner.isEmpty())
+    {
+        text[text_count].compression = PNG_TEXT_COMPRESSION_NONE;
+        text[text_count].key = const_cast<char *>("Scanner");
+        text[text_count].text = scanner.data();
+        ++text_count;
+    }
+    if (!scan_time.isEmpty())
+    {
+        text[text_count].compression = PNG_TEXT_COMPRESSION_NONE;
+        text[text_count].key = const_cast<char *>("ScanTime");
+        text[text_count].text = scan_time.data();
+        ++text_count;
+    }
+    png_set_text(png, info, text, text_count);
+    if (image.hasIccProfile())
+    {
+        png_set_iCCP(png, info, "ICC profile", PNG_COMPRESSION_TYPE_BASE,
+                     reinterpret_cast<png_const_bytep>(image.iccProfile().constData()),
+                     (png_uint_32)image.iccProfile().size());
+    }
+
+    //Rows go straight from stored samples into the encoder
+    png_write_info(png, info);
+    for (int y = 0; y < image.height(); ++y)
+        png_write_row(png, const_cast<png_bytep>(image.constScanLine(y)));
+    png_write_end(png, info);
+
+    png_destroy_write_struct(&png, &info);
+    fclose(fp);
+    return true;
+}
+#endif
+
+#ifdef HAVE_JPEG
+bool
+DocumentExporter::writeJpegFile(const ScanImage &image,
+                                const ScannedPage &page,
+                                const QString &path)
+{
+    FILE *fp = fopen(path.toLocal8Bit().constData(), "wb");
+    if (!fp)
+    {
+        m_last_error = QStringLiteral("Failed to open output JPEG");
+        return false;
+    }
+
+    jmp_buf jump;
+    struct jpeg_compress_struct cinfo;
+    struct jpeg_error_mgr jerr;
+    cinfo.err = jpeg_std_error(&jerr);
+    jerr.error_exit = &DocumentExporter::jpegErrorExit;
+    cinfo.client_data = &jump;
+
+    //libjpeg reports encoder errors through longjmp after this point
+    if (setjmp(jump))
+    {
+        jpeg_destroy_compress(&cinfo);
+        fclose(fp);
+        m_last_error = QStringLiteral("Failed to encode JPEG");
+        return false;
+    }
+
+    jpeg_create_compress(&cinfo);
+    jpeg_stdio_dest(&cinfo, fp);
+
+    //JPEG encoder accepts 8-bit gray or RGB input only
+    cinfo.image_width = (JDIMENSION)image.width();
+    cinfo.image_height = (JDIMENSION)image.height();
+    cinfo.input_components = image.channelCount();
+    cinfo.in_color_space = image.isGrayscale() ? JCS_GRAYSCALE : JCS_RGB;
+    jpeg_set_defaults(&cinfo);
+    jpeg_start_compress(&cinfo, TRUE);
+
+    //Comments carry software/scanner/time metadata; ICC goes in APP2
+    QByteArray comment = QStringLiteral("Software: %1\nScanner: %2\nScanTime: %3")
+        .arg(m_document.creatorProgram(),
+             page.sourceDescription().trimmed(),
+             page.scanTime().isValid() ? page.scanTime().toString(Qt::ISODate) : QString())
+        .toUtf8();
+    jpeg_write_marker(&cinfo, JPEG_COM, (const JOCTET *)comment.constData(),
+                      (unsigned int)comment.size());
+    if (image.hasIccProfile())
+        writeJpegIcc(cinfo, image.iccProfile());
+
+    //16-bit scans reduce into one scanline buffer per row
+    std::vector<JSAMPLE> row((size_t)image.width() * (size_t)cinfo.input_components);
+    JSAMPROW row_pointer = row.data();
+    for (int y = 0; y < image.height(); ++y)
+    {
+        if (image.bitsPerSample() == 8)
+        {
+            std::memcpy(row.data(), image.constScanLine(y), row.size());
+        }
+        else
+        {
+            const quint16 *src = image.constScanLine16(y);
+            for (size_t i = 0; i < row.size(); ++i)
+                row[i] = sample16To8Bit(src[i]);
+        }
+        jpeg_write_scanlines(&cinfo, &row_pointer, 1);
+    }
+
+    jpeg_finish_compress(&cinfo);
+    jpeg_destroy_compress(&cinfo);
+    fclose(fp);
+    return true;
+}
+
+void
+DocumentExporter::writeJpegIcc(jpeg_compress_struct &cinfo,
+                               const QByteArray &icc)
+{
+    //ICC profile travels in APP2 ICC_PROFILE chunks, at most 65519 bytes each
+    const int chunk_size = 65519;
+    const int total = (int)icc.size();
+    const int chunks = (total + chunk_size - 1) / chunk_size;
+
+    for (int i = 0; i < chunks; ++i)
+    {
+        const int off = i * chunk_size;
+        const int len = qMin(chunk_size, total - off);
+        std::vector<JOCTET> marker((size_t)len + 14);
+        std::memcpy(marker.data(), "ICC_PROFILE", 11);
+        marker[11] = 0;
+        marker[12] = (JOCTET)(i + 1);
+        marker[13] = (JOCTET)chunks;
+        std::memcpy(marker.data() + 14, icc.constData() + off, (size_t)len);
+        jpeg_write_marker(&cinfo, JPEG_APP0 + 2, marker.data(), (unsigned int)(len + 14));
+    }
+}
+
+void
+DocumentExporter::jpegErrorExit(jpeg_common_struct *cinfo)
+{
+    jmp_buf *jump = reinterpret_cast<jmp_buf *>(cinfo->client_data);
+    longjmp(*jump, 1);
+}
+
+uchar
+DocumentExporter::sample16To8Bit(quint16 value)
+{
+    return (uchar)(((int)value + 128) / 257);
+}
+#endif
+
+bool
+DocumentExporter::hasDirectEncoder(ExportFormat format)
+{
+    //True when this build compiles a direct encoder for the format
+    if (format == PNG)
+    {
+#ifdef HAVE_PNG
+        return true;
+#else
+        return false;
+#endif
+    }
+    if (format == JPG)
+    {
+#ifdef HAVE_JPEG
+        return true;
+#else
+        return false;
+#endif
+    }
+    return false;
 }
 
 bool
@@ -537,9 +781,10 @@ DocumentExporter::writePageImage(int page_index,
         return false;
     }
 
+    //Fetch stored page image once for the selected format writer
     const ScannedPage &page = m_document.page(page_index);
-    const QImage image = page.processedImage();
-    if (image.isNull())
+    const ScanImage scan_image = page.processedScanImage();
+    if (scan_image.isNull())
     {
         m_last_error = QStringLiteral("No image data");
         return false;
@@ -550,7 +795,24 @@ DocumentExporter::writePageImage(int page_index,
     if (!suffix.isEmpty())
         fmt = suffix;
 
-    if (!exportImage(image, path, fmt, page))
+    bool ok = false;
+    if (hasDirectEncoder(format))
+    {
+#ifdef HAVE_PNG
+        if (format == PNG)
+            ok = writePngFile(scan_image, page, path);
+#endif
+#ifdef HAVE_JPEG
+        if (format == JPG)
+            ok = writeJpegFile(scan_image, page, path);
+#endif
+    }
+    else
+    {
+        //Qt writer keeps PNG/JPEG available without the direct encoders
+        ok = exportImage(PageRenderer::displayImage(scan_image), path, fmt, page);
+    }
+    if (!ok)
         return false;
 
     m_written_files << path;
@@ -759,37 +1021,34 @@ DocumentExporter::exportToTIFF(const QString &path)
     for (int i = 0; i < m_document.pageCount(); ++i)
     {
         const ScannedPage &page = m_document.page(i);
-        const QImage source = page.processedImage();
-        if (source.isNull())
+        const ScanImage image = page.processedScanImage();
+        if (image.isNull())
         {
             m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
             TIFFClose(tiff_file);
             return false;
         }
 
-        const bool grayscale = source.isGrayscale();
-        const QImage image = grayscale
-            ? source.convertToFormat(QImage::Format_Grayscale8)
-            : source.convertToFormat(QImage::Format_RGB888);
-
-        if (image.isNull())
-        {
-            m_last_error = QStringLiteral("Failed to convert page %1 for TIFF export").arg(i + 1);
-            TIFFClose(tiff_file);
-            return false;
-        }
-
-        //One IFD per page with 8-bit gray or RGB LZW samples
+        //Stored layout and depth go to the file unchanged
+        const bool grayscale = image.isGrayscale();
         const uint32_t width = (uint32_t)image.width();
         const uint32_t height = (uint32_t)image.height();
-        const uint16_t samples_per_pixel = grayscale ? 1 : 3;
+        const uint16_t samples_per_pixel = (uint16_t)image.channelCount();
+        const uint16_t bits_per_sample = (uint16_t)image.bitsPerSample();
         const uint16_t photometric = grayscale ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB;
         const int dpi = page.hasEffectiveResolutionDpi() ? page.effectiveResolutionDpi() : 0;
 
         TIFFSetField(tiff_file, TIFFTAG_IMAGEWIDTH, width);
         TIFFSetField(tiff_file, TIFFTAG_IMAGELENGTH, height);
-        TIFFSetField(tiff_file, TIFFTAG_BITSPERSAMPLE, 8);
+        TIFFSetField(tiff_file, TIFFTAG_BITSPERSAMPLE, bits_per_sample);
         TIFFSetField(tiff_file, TIFFTAG_SAMPLESPERPIXEL, samples_per_pixel);
+
+        if (image.hasIccProfile())
+        {
+            TIFFSetField(tiff_file, TIFFTAG_ICCPROFILE,
+                         (uint32_t)image.iccProfile().size(),
+                         image.iccProfile().constData());
+        }
         TIFFSetField(tiff_file, TIFFTAG_PHOTOMETRIC, photometric);
         TIFFSetField(tiff_file, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
         TIFFSetField(tiff_file, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);

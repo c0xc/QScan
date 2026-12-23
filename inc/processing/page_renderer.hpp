@@ -23,12 +23,26 @@
 
 #include <QRectF>
 
+#include "processing/scan_image.hpp"
+
 class QImage;
 class ScannedPage;
 
 class PageRenderer
 {
 public:
+
+    static QImage
+    displayImage(const ScanImage &image);
+
+    static ScanImage
+    renderEditScanImage(const ScannedPage &page);
+
+    static ScanImage
+    renderPreviewScanImage(const ScannedPage &page);
+
+    static ScanImage
+    renderProcessedScanImage(const ScannedPage &page);
 
     static QImage
     renderEditImage(const ScannedPage &page);
@@ -47,6 +61,20 @@ public:
 
     static QRectF
     suggestedCropRectNorm(const ScannedPage &page);
+
+private:
+
+    //Crop in normalized coords; invalid or full-unit crops return input unchanged
+    static ScanImage
+    applyCropNormScan(const ScanImage &input, const QRectF &crop_norm);
+
+    //16-bit sample reduced to 8-bit display value, rounded
+    static uchar
+    sample16ToDisplay(quint16 value);
+
+    //Tags the QImage color space when the ICC profile parses
+    static void
+    assignIccTag(QImage &image, const QByteArray &icc);
 
 };
 

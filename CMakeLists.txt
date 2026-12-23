@@ -125,6 +125,10 @@ if(QSCAN_ENABLE_QPDF)
     endif()
 endif()
 
+# PNG and JPEG encoders are optional; Qt writer covers builds without them
+find_package(PNG)
+find_package(JPEG)
+
 # Optional libtiff support for multi-page TIFF export
 option(QSCAN_ENABLE_TIFF "Enable libtiff for multi-page TIFF export" OFF)
 if(QSCAN_ENABLE_TIFF)
@@ -199,6 +203,7 @@ set(SOURCES
     src/processing_scan_crop_detector.cpp
     src/processing_blank_page_detector.cpp
     src/processing_page_renderer.cpp
+    src/processing_scan_image.cpp
     src/processing_camera_crop_detector.cpp
     
     # Document model
@@ -296,6 +301,15 @@ if(TIFF_FOUND)
     else()
         target_link_libraries(qscan ${TIFF_LIBRARIES})
     endif()
+endif()
+
+if(PNG_FOUND)
+    target_compile_definitions(qscan PRIVATE HAVE_PNG=1)
+    target_link_libraries(qscan PNG::PNG)
+endif()
+if(JPEG_FOUND)
+    target_compile_definitions(qscan PRIVATE HAVE_JPEG=1)
+    target_link_libraries(qscan JPEG::JPEG)
 endif()
 
 # Link OpenCV only if enabled

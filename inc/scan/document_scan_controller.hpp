@@ -25,6 +25,7 @@
 #include <QString>
 #include <QImage>
 
+#include "processing/scan_image.hpp"
 #include "scan/scan_capabilities.hpp"
 #include "scan/scan_page_info.hpp"
 
@@ -113,7 +114,7 @@ private slots:
 
     //Accepts one delivered result; page_number stays a backend detail
     void
-    onPageScanned(const QImage &image,
+    onPageScanned(const ScanImage &image,
                   int page_number,
                   const qscan::ScanPageInfo &page_info);
 
@@ -152,7 +153,7 @@ private:
     //appendAcceptedPage(image, info) -> document_index
     //Builds a page from one result and appends it; -1 when nothing was added
     int
-    appendAcceptedPage(const QImage &image,
+    appendAcceptedPage(const ScanImage &image,
                        const qscan::ScanPageInfo &page_info);
 
     //applyReportedDocumentSize(page, info) -> void

@@ -28,6 +28,7 @@
 
 #include "core/runtime_selfcheck.hpp"
 #include "gui/startup_splash.hpp"
+#include "processing/scan_image.hpp"
 
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
 #include "scan/mobile_source.hpp"
@@ -131,6 +132,8 @@ main(int argc, char *argv[])
         printCliHelp();
         return 0;
     }
+
+    qRegisterMetaType<ScanImage>("ScanImage");
 
     //Initialize Qt Application
     QApplication app(argc, argv);

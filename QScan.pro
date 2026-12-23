@@ -39,6 +39,7 @@ SOURCES += \
     src/core_profilesettings.cpp \
     src/processing_scan_crop_detector.cpp \
     src/processing_page_renderer.cpp \
+    src/processing_scan_image.cpp \
     src/processing_camera_crop_detector.cpp \
     src/scan_scanner_source.cpp \
     src/scan_scanner_backend_sane.cpp \
@@ -77,6 +78,7 @@ HEADERS += \
     inc/document/documentexporter.hpp \
     inc/processing/scan_crop_detector.hpp \
     inc/processing/page_renderer.hpp \
+    inc/processing/scan_image.hpp \
     inc/processing/camera_crop_detector.hpp \
     inc/gui/scannerselector.hpp \
     inc/gui/mainwindow.hpp \
@@ -84,6 +86,17 @@ HEADERS += \
     inc/gui/pagelistwidget.hpp \
     inc/gui/scancontrolpanel.hpp \
     inc/gui/startup_splash.hpp
+
+unix {
+    packagesExist(libpng) {
+        PKGCONFIG += libpng
+        DEFINES += HAVE_PNG=1
+    }
+    packagesExist(libjpeg) {
+        PKGCONFIG += libjpeg
+        DEFINES += HAVE_JPEG=1
+    }
+}
 
 RESOURCES += resources/qscan_icons.qrc
 

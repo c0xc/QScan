@@ -37,6 +37,7 @@
 
 #include "core/classlogger.hpp"
 #include "processing/blank_page_detector.hpp"
+#include "processing/page_renderer.hpp"
 #include "scan/document_size.hpp"
 #include "scan/scan_device_info.hpp"
 #include "scan/scanner_backend.hpp"
@@ -829,7 +830,7 @@ public:
             QString read_error;
 
             //Read one page
-            QImage image = readImage(&cancelled, &read_error, &read_termination);
+            ScanImage image = readImage(&cancelled, &read_error, &read_termination);
             Debug(QS("SANE page timing: sane_start=%lld ms read=%lld ms total=%lld ms",
                      (long long)start_ms, (long long)(page_timer.elapsed() - start_ms),
                      (long long)page_timer.elapsed()));
@@ -843,7 +844,10 @@ public:
             {
                 page_info.backend_details.insert(QStringLiteral("image.width_px"), image.width());
                 page_info.backend_details.insert(QStringLiteral("image.height_px"), image.height());
-                Debug(QS("SANE page image: %dx%d px", image.width(), image.height()));
+                page_info.backend_details.insert(QStringLiteral("image.bits_per_sample"), image.bitsPerSample());
+                page_info.backend_details.insert(QStringLiteral("image.channels"), image.channelCount());
+                Debug(QS("SANE page image: %dx%d px bits=%d channels=%d",
+                         image.width(), image.height(), image.bitsPerSample(), image.channelCount()));
             }
 
             if (read_termination == ReadNeedsCancelCleanup || read_termination == ReadEndedWithoutEof)
@@ -899,7 +903,7 @@ public:
             }
 
             //Blank page detection for ADF/duplex
-            if (params.skip_blank_pages && isBlankPage(image, params.blank_threshold_percent))
+            if (params.skip_blank_pages && isBlankPage(PageRenderer::displayImage(image), params.blank_threshold_percent))
             {
                 Debug(QS("Skipping blank page %d", page_number));
                 page_number++;
@@ -2030,10 +2034,10 @@ private:
                  pw, ph, br_x, br_y));
     }
 
-    QImage
+    ScanImage
     readImage(bool *cancelled_out, QString *error_out, ReadTermination *termination_out)
     {
-        //Read SANE stream into a QImage
+        //Read SANE stream into a full-depth ScanImage
         //SANE: some backends stream with unknown lines/bytes_per_line
         if (cancelled_out)
             *cancelled_out = false;
@@ -2043,7 +2047,7 @@ private:
             *termination_out = ReadEndedAtEof;
 
         if (!m_handle)
-            return QImage();
+            return ScanImage();
 
         //Fetch stream parameters and compute safe strides for backends with missing metadata
         SANE_Parameters parms;
@@ -2051,7 +2055,7 @@ private:
         if (status != SANE_STATUS_GOOD)
         {
             Debug(QS("sane_get_parameters() FAILED: %d (%s)", status, sane_strstatus(status)));
-            return QImage();
+            return ScanImage();
         }
 
         Debug(QS("SANE page params: ppl=%d lines=%d bpl=%d depth=%d format=%d",
@@ -2135,7 +2139,7 @@ private:
                     *cancelled_out = true;
                 if (termination_out)
                     *termination_out = ReadNeedsCancelCleanup;
-                return QImage();
+                return ScanImage();
             }
 
             if (have_select_fd && inactivity_timeout_ms > 0)
@@ -2148,7 +2152,7 @@ private:
                     makeReadTimeoutError(error_out);
                     if (termination_out)
                         *termination_out = ReadNeedsCancelCleanup;
-                    return QImage();
+                    return ScanImage();
                 }
 
                 pollfd pfd;
@@ -2185,7 +2189,7 @@ private:
                     *error_out = QStringLiteral("Failed to read image data: %1").arg(sane_strstatus(status));
                 if (termination_out)
                     *termination_out = ReadNeedsCancelCleanup;
-                return QImage();
+                return ScanImage();
             }
 
             if (len > 0)
@@ -2243,7 +2247,7 @@ private:
                     makeReadTimeoutError(error_out);
                     if (termination_out)
                         *termination_out = ReadNeedsCancelCleanup;
-                    return QImage();
+                    return ScanImage();
                 }
             }
         }
@@ -2271,41 +2275,52 @@ private:
         }
 
         if (lines <= 0 || pixels_per_line <= 0)
-            return QImage();
+            return ScanImage();
 
-        //Validate the packed SANE buffer and decode into QImage (stride/padding/bitdepth handling)
-        QImage image;
-        int dst_pixel_row_bytes = 0;
+        //Validate the packed SANE buffer and copy into full-depth ScanImage
+        ScanImage::Layout layout = ScanImage::Layout::Gray;
+        int out_bits = parms.depth;
+        int channels = 0;
+        bool convert_lineart = false;
 
         if (parms.format == SANE_FRAME_GRAY)
         {
-            if (parms.depth == 1 || parms.depth == 8 || parms.depth == 16)
+            if (parms.depth == 1)
             {
-                image = QImage(pixels_per_line, lines, QImage::Format_Grayscale8);
-                dst_pixel_row_bytes = pixels_per_line;
+                layout = ScanImage::Layout::Gray;
+                out_bits = 8;
+                channels = 1;
+                convert_lineart = true;
+            }
+            else if (parms.depth == 8 || parms.depth == 16)
+            {
+                layout = ScanImage::Layout::Gray;
+                out_bits = parms.depth;
+                channels = 1;
             }
         }
         else if (parms.format == SANE_FRAME_RGB)
         {
             if (parms.depth == 8 || parms.depth == 16)
             {
-                image = QImage(pixels_per_line, lines, QImage::Format_RGB888);
-                dst_pixel_row_bytes = pixels_per_line * 3;
+                layout = ScanImage::Layout::Rgb;
+                out_bits = parms.depth;
+                channels = 3;
             }
         }
 
-        if (image.isNull() || dst_pixel_row_bytes <= 0)
+        if (channels <= 0 || (out_bits != 8 && out_bits != 16))
         {
             Debug(QS("Unsupported SANE image parameters: format=%d depth=%d pixels_per_line=%d lines=%d bytes_per_line=%d",
                      parms.format, parms.depth, pixels_per_line, lines, parms.bytes_per_line));
-            return QImage();
+            return ScanImage();
         }
 
         const int src_stride = sane_bytes_per_line;
         if (src_stride <= 0)
         {
             Debug(QS("SANE reported invalid bytes_per_line=%d; cannot decode", parms.bytes_per_line));
-            return QImage();
+            return ScanImage();
         }
 
         //Minimum sane row size (packed)
@@ -2315,7 +2330,7 @@ private:
         {
             Debug(QS("SANE bytes_per_line too small: %d < %d (format=%d depth=%d)",
                      src_stride, min_src_row_bytes, parms.format, parms.depth));
-            return QImage();
+            return ScanImage();
         }
 
         //Expect at least full packed rows in the SANE buffer
@@ -2324,132 +2339,65 @@ private:
         {
             Debug(QS("SANE image buffer short: got=%lld need=%lld (stride=%d lines=%d)",
                      (long long)buffer.size(), (long long)required_src_bytes, src_stride, lines));
-            return QImage();
+            return ScanImage();
         }
 
-        const int dst_stride = image.bytesPerLine();
-        //Qt may pad rows (dst_stride) while SANE returns packed rows
-        //copy row-by-row when stride differs
-        if (dst_stride != dst_pixel_row_bytes || (min_src_row_bytes > 0 && src_stride != min_src_row_bytes))
+        const int out_bytes_per_sample = out_bits / 8;
+        const int dst_pixel_row_bytes = pixels_per_line * channels * out_bytes_per_sample;
+        const qint64 dst_size = (qint64)dst_pixel_row_bytes * (qint64)lines;
+        if (dst_pixel_row_bytes <= 0 || dst_size <= 0 || dst_size > 2147483647LL)
         {
-            Debug(QS("SANE/Qt stride info: src_stride=%d (reported=%d min=%d) dst_stride=%d dst_row_bytes=%d format=%d depth=%d",
-                     src_stride, parms.bytes_per_line, min_src_row_bytes, dst_stride, dst_pixel_row_bytes, parms.format, parms.depth));
+            Debug(QS("SANE image too large to buffer: row_bytes=%d lines=%d bytes=%lld",
+                     dst_pixel_row_bytes, lines, (long long)dst_size));
+            return ScanImage();
         }
 
-        const uchar *src = reinterpret_cast<const uchar*>(buffer.constData());
-        uchar *dst = image.bits();
-
-        if (parms.format == SANE_FRAME_GRAY)
+        if (min_src_row_bytes > 0 && src_stride != min_src_row_bytes)
         {
-            if (parms.depth == 8)
-            {
-                for (int y = 0; y < lines; ++y)
-                {
-                    const uchar *src_row = src + y * src_stride;
-                    uchar *dst_row = dst + y * dst_stride;
-                    memset(dst_row, 0, dst_stride);
-                    memcpy(dst_row, src_row, std::min(dst_pixel_row_bytes, src_stride));
-                }
-            }
-            else if (parms.depth == 1)
-            {
-                for (int y = 0; y < lines; ++y)
-                {
-                    const uchar *src_row = src + y * src_stride;
-                    uchar *dst_row = dst + y * dst_stride;
-                    memset(dst_row, 0, dst_stride);
-                    for (int x = 0; x < pixels_per_line; ++x)
-                    {
-                        //SANE 1-bit is usually MSB-first within each byte
-                        int byte_index = x / 8;
-                        int bit_index = 7 - (x % 8);
-                        bool bit = (src_row[byte_index] >> bit_index) & 1;
-                        //For lineart scans, set bits normally mean ink/black content
-                        dst_row[x] = bit ? 0 : 255;
-                    }
-                }
-            }
-            else if (parms.depth == 16)
-            {
-                //Downsample 16-bit gray to 8-bit
-                //SANE: endian may vary by backend, pick the byte with the stronger signal
-                int use_byte = 0;
-                {
-                    //Sample up to ~2K pixels from first two lines
-                    //keeps this fast while usually enough to pick MSB/LSB
-                    const int samples = std::min(2048, pixels_per_line * std::min(lines, 2));
-                    quint64 sum0 = 0, sum1 = 0;
-                    for (int i = 0; i < samples; ++i)
-                    {
-                        const uchar *p = src + (i * 2);
-                        sum0 += p[0];
-                        sum1 += p[1];
-                    }
-                    //4x factor avoids flipping due to noise on near-white scans
-                    use_byte = (sum1 > sum0 * 4 ? 1 : 0);
-                }
-
-                for (int y = 0; y < lines; ++y)
-                {
-                    const uchar *src_row = src + y * src_stride;
-                    uchar *dst_row = dst + y * dst_stride;
-                    memset(dst_row, 0, dst_stride);
-                    for (int x = 0; x < pixels_per_line; ++x)
-                    {
-                        const int idx = x * 2;
-                        dst_row[x] = src_row[idx + use_byte];
-                    }
-                }
-            }
+            Debug(QS("SANE stride info: src_stride=%d (reported=%d min=%d) dst_row_bytes=%d format=%d depth=%d",
+                     src_stride, parms.bytes_per_line, min_src_row_bytes, dst_pixel_row_bytes, parms.format, parms.depth));
         }
-        else if (parms.format == SANE_FRAME_RGB)
+
+        QByteArray dst_data;
+        dst_data.resize((int)dst_size);
+        const uchar *src = reinterpret_cast<const uchar *>(buffer.constData());
+        uchar *dst = reinterpret_cast<uchar *>(dst_data.data());
+
+        if (convert_lineart)
         {
-            if (parms.depth == 8)
+            for (int y = 0; y < lines; ++y)
             {
-                for (int y = 0; y < lines; ++y)
+                const uchar *src_row = src + y * src_stride;
+                uchar *dst_row = dst + y * dst_pixel_row_bytes;
+                for (int x = 0; x < pixels_per_line; ++x)
                 {
-                    const uchar *src_row = src + y * src_stride;
-                    uchar *dst_row = dst + y * dst_stride;
-                    memset(dst_row, 0, dst_stride);
-                    memcpy(dst_row, src_row, std::min(dst_pixel_row_bytes, src_stride));
-                }
-            }
-            else if (parms.depth == 16)
-            {
-                int use_byte = 0;
-                {
-                    //Check a few hundred pixels
-                    //RGB16 uses 6 bytes per pixel
-                    const int pixels_to_check = std::min(512, pixels_per_line * std::min(lines, 2));
-                    quint64 sum0 = 0, sum1 = 0;
-                    for (int i = 0; i < pixels_to_check; ++i)
-                    {
-                        const uchar *p = src + (i * 6);
-                        //R,G,B each 2 bytes, sum candidate byte across channels
-                        sum0 += p[0] + p[2] + p[4];
-                        sum1 += p[1] + p[3] + p[5];
-                    }
-                    //Same 4x safety margin as gray16
-                    use_byte = (sum1 > sum0 * 4 ? 1 : 0);
-                }
-
-                for (int y = 0; y < lines; ++y)
-                {
-                    const uchar *src_row = src + y * src_stride;
-                    uchar *dst_row = dst + y * dst_stride;
-                    memset(dst_row, 0, dst_stride);
-                    for (int x = 0; x < pixels_per_line; ++x)
-                    {
-                        const int si = x * 6;
-                        const int di = x * 3;
-                        dst_row[di + 0] = src_row[si + 0 + use_byte];
-                        dst_row[di + 1] = src_row[si + 2 + use_byte];
-                        dst_row[di + 2] = src_row[si + 4 + use_byte];
-                    }
+                    //SANE 1-bit is usually MSB-first within each byte
+                    const int byte_index = x / 8;
+                    const int bit_index = 7 - (x % 8);
+                    const bool bit = (src_row[byte_index] >> bit_index) & 1;
+                    //For lineart scans, set bits normally mean ink/black content
+                    dst_row[x] = bit ? 0 : 255;
                 }
             }
         }
+        else
+        {
+            //SANE 16-bit samples are host byte order; raw copy preserves values
+            for (int y = 0; y < lines; ++y)
+            {
+                std::memcpy(dst + y * dst_pixel_row_bytes,
+                            src + y * src_stride,
+                            (size_t)dst_pixel_row_bytes);
+            }
+        }
 
+        ScanImage image = ScanImage::fromSamples(layout, pixels_per_line, lines, out_bits, dst_data);
+        if (image.isNull())
+        {
+            Debug(QS("SANE image decode failed: format=%d depth=%d pixels=%d lines=%d",
+                     parms.format, parms.depth, pixels_per_line, lines));
+            return ScanImage();
+        }
         return image;
     }
 };
