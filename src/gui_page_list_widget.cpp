@@ -638,6 +638,8 @@ PageListWidget::showPageInfo(int index)
         result_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.effectiveResolutionDpi())));
     if (page.hasEffectiveColorMode())
         result_form->addRow(tr("Mode"), new QLabel(page.effectiveColorMode()));
+    if (!page.rawScanImage().isNull())
+        result_form->addRow(tr("Image format"), new QLabel(page.imageFormatName()));
     if (page.hasEffectiveResolutionDpi())
     {
         const QSizeF mm = page.physicalSizeMm(page.pixelSize());

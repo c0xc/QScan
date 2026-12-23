@@ -465,15 +465,6 @@ ScanControlPanel::setupUi()
             this, SLOT(onScanSettingChanged()));
     form_layout->addRow(tr("Color Mode:"), m_color_mode_combo);
 
-    //Depth
-    m_depth_combo = new QComboBox;
-    connect(m_depth_combo, SIGNAL(currentIndexChanged(int)),
-            this, SLOT(onScanSettingChanged()));
-    m_depth_label = new QLabel(tr("Depth:"));
-    form_layout->addRow(m_depth_label, m_depth_combo);
-    m_depth_label->setVisible(false);
-    m_depth_combo->setVisible(false);
-
     //ADF checkbox
     m_adf_checkbox = new QCheckBox(tr("Scan from feeder (ADF)"));
     m_adf_checkbox->setVisible(false); //hidden until capabilities set
@@ -516,6 +507,15 @@ ScanControlPanel::setupUi()
     connect(m_page_size_combo, SIGNAL(currentIndexChanged(int)),
             this, SLOT(onPageSizeChanged(int)));
     advanced_layout->addRow(tr("Page Size:"), m_page_size_combo);
+
+    //Depth
+    m_depth_combo = new QComboBox;
+    connect(m_depth_combo, SIGNAL(currentIndexChanged(int)),
+            this, SLOT(onScanSettingChanged()));
+    m_depth_label = new QLabel(tr("Depth:"));
+    advanced_layout->addRow(m_depth_label, m_depth_combo);
+    m_depth_label->setVisible(false);
+    m_depth_combo->setVisible(false);
 
     m_brightness_slider = new QSlider(Qt::Horizontal);
     m_brightness_slider->setRange(-1000, 1000);

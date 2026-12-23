@@ -1380,8 +1380,6 @@ private:
         return st == SANE_STATUS_GOOD;
     }
 
-    //setOptionInt(name, value) -> effective value, -1 on failure
-    //Writes an advertised int option matching range or word list
     int
     setOptionInt(const char *option_name, int value)
     {
@@ -1399,6 +1397,7 @@ private:
         if (opt_desc->type != SANE_TYPE_INT)
             return -1;
 
+        //Validate value against advertised range or word list
         if (opt_desc->constraint_type == SANE_CONSTRAINT_RANGE && opt_desc->constraint.range)
         {
             const SANE_Word min = opt_desc->constraint.range->min;
@@ -1432,6 +1431,7 @@ private:
             return -1;
         }
 
+        //Report backend-accepted value
         SANE_Int applied = 0;
         st = sane_control_option(m_handle, index, SANE_ACTION_GET_VALUE, &applied, 0);
         if (st != SANE_STATUS_GOOD)
