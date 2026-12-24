@@ -94,6 +94,10 @@ public:
     static bool
     supportsFormat(ExportFormat format);
 
+    //True when PDF export embeds stored scan samples with stored depth, channels and ICC
+    static bool
+    supportsLosslessPdfExport();
+
     //Whole document into output_path; SingleFile only
     bool
     exportToPDF();
@@ -190,6 +194,13 @@ private:
 
     bool
     exportToPDF(const QString &path);
+
+    bool
+    writePdfWithQt(const QString &path);
+
+    //Writes direct image PDF to path
+    bool
+    writePdfWithQpdf(const QString &path);
 
     bool
     exportToTIFF(const QString &path);

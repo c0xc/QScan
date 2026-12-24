@@ -23,6 +23,7 @@
 #include "processing/page_renderer.hpp"
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include <QDir>
@@ -171,20 +172,16 @@ formatPdfDateUtc(const QDateTime &dt)
 
 #ifdef HAVE_QPDF
 static bool
-injectPdfMetadataWithQpdf(const Document &doc,
-                          const QString &in_pdf,
-                          const QString &out_pdf,
-                          const QString &title,
-                          const QString &author,
-                          QString &error_out)
+applyPdfMetadataWithQpdf(QPDF &pdf,
+                         const Document &doc,
+                         const QString &title,
+                         const QString &author,
+                         QString &error_out)
 {
     error_out.clear();
 
     try
     {
-        QPDF pdf;
-        pdf.processFile(in_pdf.toStdString().c_str());
-
         //Drop Qt version from XMP metadata ("Qt 6.11.2")
         QPDFObjectHandle root = pdf.getRoot();
         root.removeKey("/Metadata");
@@ -272,9 +269,6 @@ injectPdfMetadataWithQpdf(const Document &doc,
                 page_dict.replaceKey("/QScanPaper", pdfStr(paper.toUtf8().toStdString()));
         }
 
-        QPDFWriter writer(pdf, out_pdf.toStdString().c_str());
-        writer.setStaticID(true);
-        writer.write();
         return true;
     }
     catch (const QPDFExc &e)
@@ -343,6 +337,16 @@ DocumentExporter::supportsFormat(ExportFormat format)
             return true;
     }
     return false;
+}
+
+bool
+DocumentExporter::supportsLosslessPdfExport()
+{
+#ifdef HAVE_QPDF
+    return true;
+#else
+    return false;
+#endif
 }
 
 QList<DocumentExporter::PageExportTarget>
@@ -851,8 +855,8 @@ DocumentExporter::exportToPDF(const QString &path)
     }
 
     const ScannedPage &first_page = m_document.page(0);
-    const QImage first_image = first_page.processedImage();
-    if (first_image.isNull())
+    const ScanImage first_scan_image = first_page.processedScanImage();
+    if (first_scan_image.isNull())
     {
         m_last_error = QStringLiteral("Page 1 has no image data");
         return false;
@@ -877,15 +881,56 @@ DocumentExporter::exportToPDF(const QString &path)
     const QString tmp_path = tmp.fileName();
     tmp.close();
 
-    QPdfWriter writer(tmp_path);
+    bool ok = false;
+    if (supportsLosslessPdfExport())
+    {
+        Debug(QS("PDF export: direct QPDF image embedding"));
+        ok = writePdfWithQpdf(tmp_path);
+    }
+    else
+    {
+        Debug(QS("PDF export: QPdfWriter 8-bit fallback"));
+        ok = writePdfWithQt(tmp_path);
+    }
+    if (!ok)
+    {
+        QFile::remove(tmp_path);
+        return false;
+    }
 
-    //Title from filename or fixed setter; author only when set
+    if (!QFile::remove(path))
+    {
+        //Ignore; rename below will fail if overwriting isn't possible
+    }
+    if (!QFile::rename(tmp_path, path))
+    {
+        m_last_error = QStringLiteral("Failed to write output PDF");
+        QFile::remove(tmp_path);
+        return false;
+    }
+    return true;
+}
+
+bool
+DocumentExporter::writePdfWithQt(const QString &path)
+{
+    const QFileInfo out_info(m_output_path);
     const QString title = m_auto_title ? out_info.completeBaseName() : m_title;
     const QString author = m_author.trimmed();
+
+    QPdfWriter writer(path);
     writer.setCreator(m_document.creatorProgram());
     writer.setTitle(title);
     if (!author.isEmpty())
         writer.setAuthor(author);
+
+    const ScannedPage &first_page = m_document.page(0);
+    const QImage first_image = first_page.processedImage();
+    if (first_image.isNull())
+    {
+        m_last_error = QStringLiteral("Page 1 has no image data");
+        return false;
+    }
 
     //Qt applies the first page layout only when it is set before begin()
     //Calling setPageLayout() after begin() is only documented for the next newPage()
@@ -956,47 +1001,181 @@ DocumentExporter::exportToPDF(const QString &path)
     }
 
     painter.end();
+    return true;
+}
 
-    //QPDF injects extra metadata; on failure keep the QPdfWriter output
-#ifdef HAVE_QPDF
+bool
+DocumentExporter::writePdfWithQpdf(const QString &path)
+{
+#ifndef HAVE_QPDF
+    Q_UNUSED(path);
+    m_last_error = QStringLiteral("PDF export is not available in this version");
+    return false;
+#else
+    try
     {
+        QPDF pdf;
+        pdf.emptyPDF();
+
+        QPDFObjectHandle root = pdf.getRoot();
+        QPDFObjectHandle pages = pdf.makeIndirectObject(QPDFObjectHandle::newDictionary());
+        pages.replaceKey("/Type", QPDFObjectHandle::newName("/Pages"));
+        QPDFObjectHandle kids = QPDFObjectHandle::newArray();
+        pages.replaceKey("/Kids", kids);
+        root.replaceKey("/Pages", pages);
+
+        for (int i = 0; i < m_document.pageCount(); ++i)
+        {
+            const ScannedPage &page = m_document.page(i);
+            const ScanImage image = page.processedScanImage();
+            if (image.isNull())
+            {
+                m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
+                return false;
+            }
+
+            const int channels = image.channelCount();
+            const int bits = image.bitsPerSample();
+            if ((channels != 1 && channels != 3) || (bits != 8 && bits != 16))
+            {
+                m_last_error = QStringLiteral("Page %1 has unsupported sample layout").arg(i + 1);
+                return false;
+            }
+
+            //PDF 16-bit image samples are big-endian; ScanImage stores host order
+            QByteArray samples = image.samples();
+            if (bits == 16)
+            {
+                for (int j = 0; j + 1 < samples.size(); j += 2)
+                    std::swap(samples[j], samples[j + 1]);
+            }
+
+            QPDFObjectHandle image_obj = pdf.makeIndirectObject(
+                QPDFObjectHandle::newStream(&pdf, std::string(samples.constData(), samples.size())));
+            QPDFObjectHandle image_dict = image_obj.getDict();
+            image_dict.replaceKey("/Type", QPDFObjectHandle::newName("/XObject"));
+            image_dict.replaceKey("/Subtype", QPDFObjectHandle::newName("/Image"));
+            image_dict.replaceKey("/Width", QPDFObjectHandle::newInteger(image.width()));
+            image_dict.replaceKey("/Height", QPDFObjectHandle::newInteger(image.height()));
+            image_dict.replaceKey("/BitsPerComponent", QPDFObjectHandle::newInteger(bits));
+
+            QPDFObjectHandle colorspace = QPDFObjectHandle::newName(
+                channels == 1 ? "/DeviceGray" : "/DeviceRGB");
+            if (image.hasIccProfile())
+            {
+                QPDFObjectHandle icc = pdf.makeIndirectObject(
+                    QPDFObjectHandle::newStream(&pdf,
+                        std::string(image.iccProfile().constData(), image.iccProfile().size())));
+                QPDFObjectHandle icc_dict = icc.getDict();
+                icc_dict.replaceKey("/N", QPDFObjectHandle::newInteger(channels));
+                icc_dict.replaceKey("/Alternate", colorspace);
+                QPDFObjectHandle icc_based = QPDFObjectHandle::newArray();
+                icc_based.appendItem(QPDFObjectHandle::newName("/ICCBased"));
+                icc_based.appendItem(icc);
+                colorspace = icc_based;
+            }
+            image_dict.replaceKey("/ColorSpace", colorspace);
+
+            //Page box from physical size; A4 fallback matches QPdfWriter default
+            const QSizeF page_mm = page.physicalSizeMm(image.size());
+            double page_w = 0;
+            double page_h = 0;
+            double draw_x = 0;
+            double draw_y = 0;
+            double draw_w = 0;
+            double draw_h = 0;
+            if (!page_mm.isEmpty())
+            {
+                page_w = page_mm.width() * 72.0 / 25.4;
+                page_h = page_mm.height() * 72.0 / 25.4;
+                draw_w = page_w;
+                draw_h = page_h;
+            }
+            else
+            {
+#if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
+                const QSizeF a4 = QPageSize(QPageSize::A4).size(QPageSize::Point);
+                page_w = a4.width();
+                page_h = a4.height();
+#else
+                page_w = 595.0;
+                page_h = 842.0;
+#endif
+                const double sx = page_w / image.width();
+                const double sy = page_h / image.height();
+                const double scale = qMin(sx, sy);
+                draw_w = image.width() * scale;
+                draw_h = image.height() * scale;
+                draw_x = (page_w - draw_w) / 2.0;
+                draw_y = (page_h - draw_h) / 2.0;
+            }
+
+            QPDFObjectHandle page_obj = pdf.makeIndirectObject(QPDFObjectHandle::newDictionary());
+            page_obj.replaceKey("/Type", QPDFObjectHandle::newName("/Page"));
+            page_obj.replaceKey("/Parent", pages);
+
+            QPDFObjectHandle media_box = QPDFObjectHandle::newArray();
+            media_box.appendItem(QPDFObjectHandle::newReal(
+                QByteArray::number(0, 'f', 4).toStdString()));
+            media_box.appendItem(QPDFObjectHandle::newReal(
+                QByteArray::number(0, 'f', 4).toStdString()));
+            media_box.appendItem(QPDFObjectHandle::newReal(
+                QByteArray::number(page_w, 'f', 4).toStdString()));
+            media_box.appendItem(QPDFObjectHandle::newReal(
+                QByteArray::number(page_h, 'f', 4).toStdString()));
+            page_obj.replaceKey("/MediaBox", media_box);
+
+            QPDFObjectHandle resources = QPDFObjectHandle::newDictionary();
+            QPDFObjectHandle xobjects = QPDFObjectHandle::newDictionary();
+            xobjects.replaceKey("/Im0", image_obj);
+            resources.replaceKey("/XObject", xobjects);
+            page_obj.replaceKey("/Resources", resources);
+
+            const QByteArray content =
+                QByteArrayLiteral("q ") + QByteArray::number(draw_w, 'f', 4) + " 0 0 " +
+                QByteArray::number(draw_h, 'f', 4) + " " +
+                QByteArray::number(draw_x, 'f', 4) + " " +
+                QByteArray::number(draw_y, 'f', 4) + " cm /Im0 Do Q\n";
+            page_obj.replaceKey("/Contents", pdf.makeIndirectObject(
+                QPDFObjectHandle::newStream(&pdf,
+                    std::string(content.constData(), content.size()))));
+
+            kids.appendItem(page_obj);
+        }
+
+        pages.replaceKey("/Count", QPDFObjectHandle::newInteger(kids.getArrayNItems()));
+
+        const QFileInfo out_info(m_output_path);
+        const QString title = m_auto_title ? out_info.completeBaseName() : m_title;
+        const QString author = m_author.trimmed();
         QString qpdf_err;
-        const bool ok = injectPdfMetadataWithQpdf(m_document, tmp_path, path,
-            title, author, qpdf_err);
-        if (ok)
+        if (!applyPdfMetadataWithQpdf(pdf, m_document, title, author, qpdf_err))
         {
-            QFile::remove(tmp_path);
-            return true;
-        }
-        Debug(QS("PDF metadata: QPDF injection failed: %s; QPdfWriter metadata kept", CSTR(qpdf_err)));
-        //Fallback: keep the Qt-generated PDF if QPDF is unavailable/broken
-        if (!QFile::remove(path))
-        {
-            //Ignore; rename below will fail if overwriting isn't possible
-        }
-        if (!QFile::rename(tmp_path, path))
-        {
-            m_last_error = qpdf_err.isEmpty()
-                ? QStringLiteral("Failed to write output PDF")
-                : QStringLiteral("QPDF metadata injection failed: %1").arg(qpdf_err);
-            QFile::remove(tmp_path);
+            m_last_error = qpdf_err;
             return false;
         }
+
+        QPDFWriter writer(pdf, path.toLocal8Bit().constData());
+        writer.setStaticID(true);
+        writer.setCompressStreams(true);
+        writer.write();
         return true;
     }
-#else
-    Debug(QS("PDF metadata: QPDF support not compiled in; QPdfWriter metadata kept"));
-    if (!QFile::remove(path))
+    catch (const QPDFExc &e)
     {
-        //Ignore; rename below will fail if overwriting isn't possible
-    }
-    if (!QFile::rename(tmp_path, path))
-    {
-        m_last_error = QStringLiteral("Failed to write output PDF");
-        QFile::remove(tmp_path);
+        m_last_error = QString::fromStdString(e.what());
         return false;
     }
-    return true;
+    catch (const std::exception &e)
+    {
+        m_last_error = QString::fromStdString(e.what());
+        return false;
+    }
+    catch (...)
+    {
+        m_last_error = QStringLiteral("Unknown QPDF error");
+        return false;
+    }
 #endif
 }
 
