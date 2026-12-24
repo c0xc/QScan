@@ -23,6 +23,7 @@
 #include "processing/page_renderer.hpp"
 
 #include <cstring>
+#include <setjmp.h>
 #include <utility>
 #include <vector>
 
