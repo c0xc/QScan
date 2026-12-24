@@ -1,5 +1,5 @@
 Name:           qscan
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Document scanning application
 
@@ -79,5 +79,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/qscan.desktop
 %{_datadir}/icons/hicolor/256x256/apps/qscan.png
 
 %changelog
+* Thu Dec 24 2026 Philip Seeger <philip@c0xc.net> - 1.0.1-1
+- Release 1.0.1
 * Wed Dec 16 2026 Philip Seeger <p@c0xc.net> - 1.0.0-1
 - Initial package
