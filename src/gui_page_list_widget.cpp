@@ -20,7 +20,6 @@
 
 #include <QAbstractItemModel>
 #include <QAction>
-#include <QColorSpace>
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDialog>
@@ -50,6 +49,7 @@
 #include "core/profilesettings.hpp"
 #include "document/documentexporter.hpp"
 #include "document/pdf_importer.hpp"
+#include "gui/imageviewwidget.hpp"
 #include "gui/pagelistwidget.hpp"
 #include "scan/document_size.hpp"
 
@@ -437,23 +437,8 @@ PageListWidget::tryImportDroppedFiles(const QList<QUrl> &urls, const QPoint &pos
             ScannedPage page = ScannedPage::fromImageFile(path, &status);
             if (page.rawScanImage().isNull())
             {
-                QString reason;
-                switch (status)
-                {
-                case ScanImage::DecodeStatus::OpenFailed:
-                    reason = tr("Failed to open image file: %1").arg(path);
-                    break;
-                case ScanImage::DecodeStatus::UnsupportedFormat:
-                    reason = tr("Unsupported image format: %1").arg(path);
-                    break;
-                case ScanImage::DecodeStatus::ReadFailed:
-                    reason = tr("Failed to read image data: %1").arg(path);
-                    break;
-                case ScanImage::DecodeStatus::Ok:
-                    reason = tr("Failed to import image: %1").arg(path);
-                    break;
-                }
-                QMessageBox::critical(this, tr("Image Import Failed"), reason);
+                QMessageBox::critical(this, tr("Image Import Failed"),
+                    imageDecodeErrorText(status, path));
                 return true;
             }
             imported.push_back(page);
@@ -680,21 +665,9 @@ PageListWidget::showPageInfo(int index)
         result_form->addRow(tr("Bit depth"), new QLabel(tr("%1 bits/sample, %2 bits/pixel")
             .arg(stored_image.bitsPerSample()).arg(stored_image.depth())));
 
-        if (stored_image.hasIccProfile())
-        {
-            const QColorSpace space = stored_image.colorSpace();
-            QString name;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
-            if (space.isValid())
-                name = space.description();
-#endif
-            if (name.isEmpty())
-                name = space.isValid() ? tr("ICC profile")
-                                       : tr("ICC profile (not parsed by Qt)");
-            const QString profile_text = tr("%1 (embedded, %2 bytes)")
-                .arg(name).arg(stored_image.iccProfile().size());
+        const QString profile_text = imageColorProfileText(stored_image);
+        if (!profile_text.isEmpty())
             result_form->addRow(tr("Color profile"), new QLabel(profile_text));
-        }
     }
     if (page.hasEffectiveResolutionDpi())
     {
@@ -866,6 +839,7 @@ PageListWidget::onListContextMenuRequested(const QPoint &pos)
     QAction *act_move_up = menu.addAction(tr("Move Up"));
     QAction *act_move_down = menu.addAction(tr("Move Down"));
     menu.addSeparator();
+    QAction *act_view_image = menu.addAction(tr("View Image..."));
     QAction *act_info = menu.addAction(tr("Page Info..."));
     QAction *act_delete = menu.addAction(tr("Remove Page"));
 
@@ -875,6 +849,12 @@ PageListWidget::onListContextMenuRequested(const QPoint &pos)
     QAction *chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
     if (!chosen)
         return;
+
+    if (chosen == act_view_image)
+    {
+        emit viewImageRequested(index);
+        return;
+    }
 
     if (chosen == act_info)
     {

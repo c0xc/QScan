@@ -126,6 +126,9 @@ signals:
     void
     deletePagesRequested(const QList<int> &indexes);
 
+    void
+    viewImageRequested(int index);
+
 private slots:
 
     void

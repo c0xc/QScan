@@ -37,6 +37,8 @@
 #include <QAbstractSpinBox>
 #include <QStyle>
 #include <QStandardPaths>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTextEdit>
 #include <QSizePolicy>
 #include <QHBoxLayout>
@@ -55,6 +57,7 @@
 #include "gui/mainwindow.hpp"
 #include "core/buildinfo.hpp"
 #include "core/profilesettings.hpp"
+#include "gui/imageviewwidget.hpp"
 #include "processing/page_renderer.hpp"
 
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
@@ -180,6 +183,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_preview(0),
             m_page_list(0),
             m_control_panel(0),
+            m_tabs(0),
             m_splitter(0),
             m_toolbar(0),
             m_status_bar(0),
@@ -200,7 +204,8 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_job_request_pending(false),
             m_wait_cursor_active(false),
             m_act_reset(0),
-            m_act_about(0)
+            m_act_about(0),
+            m_act_open_image(0)
 {
     resize(1200, 700);
 
@@ -289,7 +294,7 @@ MainWindow::setupUi()
     setWindowTitle(device_text.isEmpty() ? tr("QScan") : tr("QScan - %1").arg(device_text));
 
     //Create central layout
-    QWidget *central = new QWidget(this);
+    QWidget *central = new QWidget;
     QHBoxLayout *layout = new QHBoxLayout(central);
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(6);
@@ -307,6 +312,8 @@ MainWindow::setupUi()
         this, SLOT(onDeletePageRequested(int)));
     connect(m_page_list, SIGNAL(deletePagesRequested(QList<int>)),
         this, SLOT(onDeletePagesRequested(QList<int>)));
+    connect(m_page_list, SIGNAL(viewImageRequested(int)),
+        this, SLOT(onViewImageRequested(int)));
 
     //Document changes reach buttons and status bar through the scan-event refresh
     connect(m_document, &Document::pageAdded, this, [this]() { updateStatusBar(); });
@@ -368,7 +375,22 @@ MainWindow::setupUi()
     initial_sizes << 220 << 800 << 320;
     m_splitter->setSizes(initial_sizes);
 
-    setCentralWidget(central);
+    m_tabs = new QTabWidget(this);
+    m_tabs->setTabsClosable(true);
+    m_tabs->setTabBarAutoHide(true);
+    m_tabs->addTab(central, tr("Scan"));
+    m_tabs->tabBar()->setTabButton(0, QTabBar::RightSide, nullptr);
+    m_tabs->tabBar()->setTabButton(0, QTabBar::LeftSide, nullptr);
+    connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int index)
+    {
+        if (!m_tabs || index <= 0)
+            return;
+        QWidget *view = m_tabs->widget(index);
+        m_tabs->removeTab(index);
+        if (view)
+            view->deleteLater();
+    });
+    setCentralWidget(m_tabs);
 
     //Create status bar widgets
     m_status_bar = new QStatusBar(this);
@@ -439,6 +461,11 @@ MainWindow::createActions()
     m_act_about->setToolTip(tr("About QScan"));
     connect(m_act_about, SIGNAL(triggered()),
             this, SLOT(onAboutRequested()));
+
+    m_act_open_image = new QAction(tr("&Open Image..."), this);
+    m_act_open_image->setToolTip(tr("Open an image file in a separate tab"));
+    connect(m_act_open_image, SIGNAL(triggered()),
+        this, SLOT(onOpenImageRequested()));
 }
 
 void
@@ -468,6 +495,8 @@ MainWindow::createToolbar()
     menu->addAction(m_act_preview);
     menu->addAction(m_act_scan);
     menu->addAction(m_act_cancel);
+    menu->addSeparator();
+    menu->addAction(m_act_open_image);
     menu->addSeparator();
     menu->addAction(m_act_save);
     menu->addAction(m_act_reset);
@@ -578,6 +607,61 @@ MainWindow::selectPage(int index)
     m_page_list->selectPageIndex(index);
     blocker.unblock();
     onPageSelected(index);
+}
+
+void
+MainWindow::onOpenImageRequested()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open Image"), QString(),
+        tr("Images (*.png *.tif *.tiff *.jpg *.jpeg *.bmp *.gif *.webp);;All Files (*)"));
+    if (path.isEmpty())
+        return;
+    openImageFile(path);
+}
+
+void
+MainWindow::onViewImageRequested(int index)
+{
+    if (!m_document || !m_tabs || index < 0 || index >= m_document->pageCount())
+        return;
+
+    const ScannedPage &page = m_document->page(index);
+    const QString title = tr("Page %1").arg(index + 1);
+    ImageViewWidget *view = new ImageViewWidget(page.processedScanImage(), title, m_tabs);
+    const int tab_index = m_tabs->addTab(view, title);
+    if (!page.sourceDescription().isEmpty())
+        m_tabs->setTabToolTip(tab_index, page.sourceDescription());
+    m_tabs->setCurrentIndex(tab_index);
+}
+
+void
+MainWindow::openImageFile(const QString &path)
+{
+    ScanImage::DecodeStatus status = ScanImage::DecodeStatus::OpenFailed;
+    const ScannedPage page = ScannedPage::fromImageFile(path, &status);
+    if (page.rawScanImage().isNull())
+    {
+        QMessageBox::critical(this, tr("Open Image Failed"),
+            imageDecodeErrorText(status, path));
+        return;
+    }
+    if (!m_tabs)
+        return;
+
+    const QFileInfo info(path);
+    ImageViewWidget *view = new ImageViewWidget(page.rawScanImage(), info.fileName(), m_tabs);
+    view->setActionText(tr("Add as Page"));
+    connect(view, &ImageViewWidget::actionRequested, this, [this, page]()
+    {
+        if (!m_document || !m_tabs)
+            return;
+        m_document->addPage(page);
+        m_tabs->setCurrentIndex(0);
+        selectPage(m_document->pageCount() - 1);
+    });
+    const int index = m_tabs->addTab(view, info.fileName());
+    m_tabs->setTabToolTip(index, info.absoluteFilePath());
+    m_tabs->setCurrentIndex(index);
 }
 
 void

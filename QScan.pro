@@ -54,6 +54,7 @@ SOURCES += \
     src/gui_mainwindow.cpp \
     src/gui_scan_preview_widget.cpp \
     src/gui_page_list_widget.cpp \
+    src/gui_image_view_widget.cpp \
     src/gui_scan_control_panel.cpp \
     src/gui_startup_splash.cpp
 
@@ -84,6 +85,7 @@ HEADERS += \
     inc/gui/mainwindow.hpp \
     inc/gui/scanpreviewwidget.hpp \
     inc/gui/pagelistwidget.hpp \
+    inc/gui/imageviewwidget.hpp \
     inc/gui/scancontrolpanel.hpp \
     inc/gui/startup_splash.hpp
 

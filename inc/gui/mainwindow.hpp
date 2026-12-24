@@ -47,6 +47,7 @@
 class QTimer;
 class QCloseEvent;
 class QKeyEvent;
+class QTabWidget;
 class MobileSessionWidget;
 
 /**
@@ -102,6 +103,12 @@ private slots:
 
     void
     onPageSelected(int index);
+
+    void
+    onOpenImageRequested();
+
+    void
+    onViewImageRequested(int index);
 
     void
     onDeletePageRequested(int index);
@@ -165,6 +172,7 @@ private:
     ScanPreviewWidget *m_preview;
     PageListWidget *m_page_list;
     ScanControlPanel *m_control_panel;
+    QTabWidget *m_tabs;
     QSplitter *m_splitter;
     QToolBar *m_toolbar;
     QStatusBar *m_status_bar;
@@ -201,6 +209,7 @@ private:
     QAction *m_act_reset;
     QAction *m_act_quit;
     QAction *m_act_about;
+    QAction *m_act_open_image;
 
     //refuses the close while unsaved changes remain and the user cancels
     void
@@ -282,6 +291,9 @@ private:
 
     QImage
     pagePreviewDisplayImage(const ScannedPage &page) const;
+
+    void
+    openImageFile(const QString &path);
 
     QImage
     livePreviewDisplayImage(const QImage &image) const;
