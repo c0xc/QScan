@@ -1577,17 +1577,62 @@ private:
 
             if (strcmp(opt_desc->name, SANE_NAME_SCAN_RESOLUTION) == 0)
             {
-                if (opt_desc->type == SANE_TYPE_INT && opt_desc->constraint_type == SANE_CONSTRAINT_RANGE)
+                //Common DPI ladder the UI offers, kept small for continuous
+                //ranges and discrete string lists alike
+                static const int k_presets[] = {
+                    75, 150, 300, 600, 1200, 2400, 3200, 4800, 6400, 9600, 12800
+                };
+                m_capabilities.supported_resolutions.clear();
+                if (opt_desc->type == SANE_TYPE_INT && opt_desc->constraint_type == SANE_CONSTRAINT_RANGE
+                    && opt_desc->constraint.range)
                 {
                     SANE_Int min_res = opt_desc->constraint.range->min;
                     SANE_Int max_res = opt_desc->constraint.range->max;
-                    //Pick common DPI presets within advertised range
-                    m_capabilities.supported_resolutions.clear();
-                    if (min_res <= 75 && 75 <= max_res) m_capabilities.supported_resolutions << 75;
-                    if (min_res <= 150 && 150 <= max_res) m_capabilities.supported_resolutions << 150;
-                    if (min_res <= 300 && 300 <= max_res) m_capabilities.supported_resolutions << 300;
-                    if (min_res <= 600 && 600 <= max_res) m_capabilities.supported_resolutions << 600;
-                    if (min_res <= 1200 && 1200 <= max_res) m_capabilities.supported_resolutions << 1200;
+                    for (int r : k_presets)
+                    {
+                        if (min_res <= r && r <= max_res)
+                            m_capabilities.supported_resolutions << r;
+                    }
+                }
+                else if (opt_desc->type == SANE_TYPE_INT
+                         && opt_desc->constraint_type == SANE_CONSTRAINT_WORD_LIST
+                         && opt_desc->constraint.word_list)
+                {
+                    const int count = opt_desc->constraint.word_list[0];
+                    for (int r : k_presets)
+                    {
+                        for (int j = 1; j <= count; ++j)
+                        {
+                            if (opt_desc->constraint.word_list[j] == r)
+                            {
+                                m_capabilities.supported_resolutions << r;
+                                break;
+                            }
+                        }
+                    }
+                }
+                else if (opt_desc->type == SANE_TYPE_STRING
+                         && opt_desc->constraint_type == SANE_CONSTRAINT_STRING_LIST
+                         && opt_desc->constraint.string_list)
+                {
+                    for (int r : k_presets)
+                    {
+                        for (int j = 0; opt_desc->constraint.string_list[j] != 0; ++j)
+                        {
+                            bool ok = false;
+                            const int listed = QString::fromLatin1(opt_desc->constraint.string_list[j]).trimmed().toInt(&ok);
+                            if (ok && listed == r)
+                            {
+                                m_capabilities.supported_resolutions << r;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (m_capabilities.supported_resolutions.isEmpty())
+                {
+                    Debug(QS("SANE resolution ERROR: no common DPI preset matches advertised constraint type=%d constraint=%d",
+                             (int)opt_desc->type, (int)opt_desc->constraint_type));
                 }
             }
             else if (strcmp(opt_desc->name, SANE_NAME_SCAN_MODE) == 0)
@@ -1875,6 +1920,50 @@ private:
                     }
                     Debug(QS("SANE set resolution requested=%d effective=%d",
                              params.resolution, applied));
+                }
+            }
+            else if (strcmp(opt_desc->name, SANE_NAME_SCAN_RESOLUTION) == 0
+                     && opt_desc->type == SANE_TYPE_STRING
+                     && opt_desc->constraint_type == SANE_CONSTRAINT_STRING_LIST
+                     && opt_desc->constraint.string_list)
+            {
+                const char *chosen = nullptr;
+                for (int j = 0; opt_desc->constraint.string_list[j] != 0; ++j)
+                {
+                    bool ok = false;
+                    const int listed = QString::fromLatin1(opt_desc->constraint.string_list[j]).trimmed().toInt(&ok);
+                    if (ok && listed == params.resolution)
+                    {
+                        chosen = opt_desc->constraint.string_list[j];
+                        break;
+                    }
+                }
+                if (!chosen)
+                {
+                    Debug(QS("SANE set resolution=%d FAILED: not in device value list", params.resolution));
+                    continue;
+                }
+
+                const int max_len = (int)opt_desc->size;
+                if (max_len <= 1)
+                    continue;
+                QByteArray buf(max_len, '\0');
+                const QByteArray raw = QByteArray(chosen).trimmed();
+                memcpy(buf.data(), raw.constData(), qMin(raw.size(), max_len - 1));
+                SANE_Status st = sane_control_option(m_handle, i, SANE_ACTION_SET_VALUE, buf.data(), 0);
+                if (st != SANE_STATUS_GOOD)
+                {
+                    Debug(QS("SANE set resolution=<%s> FAILED: %s", buf.constData(), sane_strstatus(st)));
+                }
+                else
+                {
+                    QByteArray rb(max_len, '\0');
+                    SANE_Status gt = sane_control_option(m_handle, i, SANE_ACTION_GET_VALUE, rb.data(), 0);
+                    const QString applied = (gt == SANE_STATUS_GOOD)
+                        ? QString::fromLocal8Bit(rb.constData()).trimmed()
+                        : QStringLiteral("?");
+                    Debug(QS("SANE set resolution requested=%d effective=<%s>",
+                             params.resolution, CSTR(applied)));
                 }
             }
             else if (strcmp(opt_desc->name, SANE_NAME_SCAN_MODE) == 0 && opt_desc->type == SANE_TYPE_STRING)
