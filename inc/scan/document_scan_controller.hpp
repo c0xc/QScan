@@ -25,7 +25,7 @@
 #include <QString>
 #include <QImage>
 
-#include "processing/scan_image.hpp"
+#include "image/scan_image.hpp"
 #include "scan/scan_capabilities.hpp"
 #include "scan/scan_page_info.hpp"
 

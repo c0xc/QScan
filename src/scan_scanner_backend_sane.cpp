@@ -2419,8 +2419,7 @@ private:
             return ScanImage();
 
         //Validate the packed SANE buffer and copy into full-depth ScanImage
-        ScanImage::Layout layout = ScanImage::Layout::Gray;
-        int out_bits = parms.depth;
+        ScanImage::Format format = ScanImage::Format();
         int channels = 0;
         bool convert_lineart = false;
 
@@ -2428,15 +2427,14 @@ private:
         {
             if (parms.depth == 1)
             {
-                layout = ScanImage::Layout::Gray;
-                out_bits = 8;
+                format = ScanImage::FormatGray | ScanImage::FormatBits8;
                 channels = 1;
                 convert_lineart = true;
             }
             else if (parms.depth == 8 || parms.depth == 16)
             {
-                layout = ScanImage::Layout::Gray;
-                out_bits = parms.depth;
+                format = ScanImage::FormatGray
+                    | (parms.depth == 16 ? ScanImage::FormatBits16 : ScanImage::FormatBits8);
                 channels = 1;
             }
         }
@@ -2444,13 +2442,13 @@ private:
         {
             if (parms.depth == 8 || parms.depth == 16)
             {
-                layout = ScanImage::Layout::Rgb;
-                out_bits = parms.depth;
+                format = ScanImage::FormatRgb
+                    | (parms.depth == 16 ? ScanImage::FormatBits16 : ScanImage::FormatBits8);
                 channels = 3;
             }
         }
 
-        if (channels <= 0 || (out_bits != 8 && out_bits != 16))
+        if (channels <= 0)
         {
             Debug(QS("Unsupported SANE image parameters: format=%d depth=%d pixels_per_line=%d lines=%d bytes_per_line=%d",
                      parms.format, parms.depth, pixels_per_line, lines, parms.bytes_per_line));
@@ -2483,7 +2481,7 @@ private:
             return ScanImage();
         }
 
-        const int out_bytes_per_sample = out_bits / 8;
+        const int out_bytes_per_sample = format.testFlag(ScanImage::FormatBits16) ? 2 : 1;
         const int dst_pixel_row_bytes = pixels_per_line * channels * out_bytes_per_sample;
         const qint64 dst_size = (qint64)dst_pixel_row_bytes * (qint64)lines;
         if (dst_pixel_row_bytes <= 0 || dst_size <= 0 || dst_size > 2147483647LL)
@@ -2532,7 +2530,7 @@ private:
             }
         }
 
-        ScanImage image = ScanImage::fromSamples(layout, pixels_per_line, lines, out_bits, dst_data);
+        ScanImage image = ScanImage::fromSamples(format, pixels_per_line, lines, dst_data);
         if (image.isNull())
         {
             Debug(QS("SANE image decode failed: format=%d depth=%d pixels=%d lines=%d",

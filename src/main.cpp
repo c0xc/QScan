@@ -28,7 +28,7 @@
 
 #include "core/runtime_selfcheck.hpp"
 #include "gui/startup_splash.hpp"
-#include "processing/scan_image.hpp"
+#include "image/scan_image.hpp"
 
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
 #include "scan/mobile_source.hpp"

@@ -199,11 +199,13 @@ set(SOURCES
     src/core_profilesettings.cpp
     src/core_buildinfo.cpp
     
+    # Image container
+    src/image_scan_image.cpp
+
     # Processing - always available (Qt-only)
     src/processing_scan_crop_detector.cpp
     src/processing_blank_page_detector.cpp
     src/processing_page_renderer.cpp
-    src/processing_scan_image.cpp
     src/processing_camera_crop_detector.cpp
     
     # Document model

@@ -30,7 +30,7 @@
 #include <QVariantMap>
 #include <QPolygonF>
 
-#include "processing/scan_image.hpp"
+#include "image/scan_image.hpp"
 
 /**
  * Represents a single scanned page with its image and metadata.

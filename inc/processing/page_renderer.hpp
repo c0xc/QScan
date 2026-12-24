@@ -23,7 +23,7 @@
 
 #include <QRectF>
 
-#include "processing/scan_image.hpp"
+#include "image/scan_image.hpp"
 
 class QImage;
 class ScannedPage;
