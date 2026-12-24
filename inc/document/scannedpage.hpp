@@ -54,6 +54,12 @@ public:
 
     ScannedPage(const ScanImage &img);
 
+    //Local image file decoded at stored depth/ICC, resolution from file
+    //status_out: failure category when empty page returned, may be null
+    static ScannedPage
+    fromImageFile(const QString &path,
+                  ScanImage::DecodeStatus *status_out = nullptr);
+
     //stable id, assigned once at creation
     quint64
     id() const;
@@ -301,6 +307,10 @@ public:
 
     bool
     detectPageSize() const;
+
+    //True when scan-request page size, resolution or mode is set
+    bool
+    hasRequest() const;
 
     void
     setUsedAdf(bool enabled);

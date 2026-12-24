@@ -191,7 +191,7 @@ ScanImage::fromPNG(const QString &path, DecodeStatus *status_out)
         png_infop info = png_create_info_struct(png);
         if (!info || setjmp(png_jmpbuf(png)))
         {
-            png_destroy_read_struct(&png, info ? &info : nullptr);
+            png_destroy_read_struct(&png, info ? &info : nullptr, nullptr);
             fclose(fp);
             return DecodeStatus::ReadFailed;
         }

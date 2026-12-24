@@ -26,6 +26,7 @@
 #include "image/scan_image.hpp"
 
 class QImage;
+class QColorSpace;
 class ScannedPage;
 
 class PageRenderer
@@ -72,9 +73,9 @@ private:
     static uchar
     sample16ToDisplay(quint16 value);
 
-    //Tags the QImage color space when the ICC profile parses
+    //Applies space to image; no-op when space invalid or image null
     static void
-    assignIccTag(QImage &image, const QByteArray &icc);
+    assignIccTag(QImage &image, const QColorSpace &space);
 
 };
 

@@ -254,14 +254,11 @@ PageRenderer::sample16ToDisplay(quint16 value)
 }
 
 void
-PageRenderer::assignIccTag(QImage &image, const QByteArray &icc)
+PageRenderer::assignIccTag(QImage &image, const QColorSpace &space)
 {
-    if (icc.isEmpty() || image.isNull())
+    if (!space.isValid() || image.isNull())
         return;
-
-    const QColorSpace space = QColorSpace::fromIccProfile(icc);
-    if (space.isValid())
-        image.setColorSpace(space);
+    image.setColorSpace(space);
 }
 
 QImage
@@ -296,7 +293,7 @@ PageRenderer::displayImage(const ScanImage &image)
         }
     }
 
-    assignIccTag(out, image.iccProfile());
+    assignIccTag(out, image.colorSpace());
     return out;
 }
 

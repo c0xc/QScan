@@ -189,7 +189,7 @@ private:
     decoratedThumbnailIcon(const ScannedPage &page) const;
 
     bool
-    tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos);
+    tryImportDroppedFiles(const QList<QUrl> &urls, const QPoint &pos);
 
     bool
     tryHandleInternalPageDrop(const QPoint &pos, const QList<int> &rows,

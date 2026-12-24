@@ -18,6 +18,8 @@
 **
 ****************************************************************************/
 
+#include <QFileInfo>
+
 #include "document/scannedpage.hpp"
 #include "processing/blank_page_detector.hpp"
 #include "processing/page_renderer.hpp"
@@ -75,6 +77,21 @@ ScannedPage::ScannedPage(const ScanImage &img)
              m_effective_color_mode()
 {
     m_scan_time = QDateTime::currentDateTime();
+}
+
+ScannedPage
+ScannedPage::fromImageFile(const QString &path, ScanImage::DecodeStatus *status_out)
+{
+    const ScanImage image = ScanImage::fromImageFile(path, status_out);
+    if (image.isNull())
+        return ScannedPage();
+
+    ScannedPage page(image);
+    page.setSourceDescription(QStringLiteral("Image: %1")
+        .arg(QFileInfo(path).absoluteFilePath()));
+    if (image.resolutionDpi() > 0)
+        page.setEffectiveResolutionDpi(image.resolutionDpi());
+    return page;
 }
 
 void
@@ -220,7 +237,7 @@ ScannedPage::pixelSize() const
 int
 ScannedPage::imageDepthBits() const
 {
-    return m_image.bitsPerSample() * m_image.channelCount();
+    return m_image.depth();
 }
 
 int
@@ -494,6 +511,13 @@ bool
 ScannedPage::detectPageSize() const
 {
     return m_detect_page_size;
+}
+
+bool
+ScannedPage::hasRequest() const
+{
+    return m_detect_page_size || m_auto_page_size || !m_scan_area_mm.isEmpty()
+        || m_scan_resolution_dpi > 0 || !m_scan_color_mode.isEmpty();
 }
 
 void

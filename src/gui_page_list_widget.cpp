@@ -20,6 +20,7 @@
 
 #include <QAbstractItemModel>
 #include <QAction>
+#include <QColorSpace>
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDialog>
@@ -323,7 +324,7 @@ PageListWidget::eventFilter(QObject *obj, QEvent *event)
 
         const QPoint pos = viewportDropPos(obj, drop);
 
-        const bool handled = tryImportDroppedPdfs(drop->mimeData()->urls(), pos);
+        const bool handled = tryImportDroppedFiles(drop->mimeData()->urls(), pos);
         if (handled)
             drop->acceptProposedAction();
         return handled;
@@ -379,32 +380,31 @@ PageListWidget::tryHandleInternalPageDrop(const QPoint &pos, const QList<int> &r
 }
 
 bool
-PageListWidget::tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos)
+PageListWidget::tryImportDroppedFiles(const QList<QUrl> &urls, const QPoint &pos)
 {
     if (!m_document)
         return false;
 
-    QStringList pdf_paths;
     for (const QUrl &url : urls)
     {
         if (!url.isLocalFile())
         {
-            QMessageBox::critical(this, tr("PDF Import Failed"), tr("Only local PDF files can be imported."));
+            QMessageBox::critical(this, tr("Import Failed"),
+                tr("Only local PDF, PNG and TIFF files can be imported."));
             return true;
         }
 
-        const QString path = url.toLocalFile();
-        const QFileInfo fi(path);
-        if (fi.suffix().compare(QStringLiteral("pdf"), Qt::CaseInsensitive) != 0)
+        const QString suffix = QFileInfo(url.toLocalFile()).suffix().toLower();
+        if (suffix != QStringLiteral("pdf") && suffix != QStringLiteral("png")
+            && suffix != QStringLiteral("tif") && suffix != QStringLiteral("tiff"))
         {
-            QMessageBox::critical(this, tr("PDF Import Failed"), tr("Only PDF files can be imported."));
+            QMessageBox::critical(this, tr("Import Failed"),
+                tr("Only PDF, PNG and TIFF files can be imported."));
             return true;
         }
-
-        pdf_paths.push_back(path);
     }
 
-    if (pdf_paths.isEmpty())
+    if (urls.isEmpty())
         return false;
 
     //Sane default
@@ -413,24 +413,56 @@ PageListWidget::tryImportDroppedPdfs(const QList<QUrl> &urls, const QPoint &pos)
     QVector<ScannedPage> imported;
     imported.reserve(16);
 
-    for (const QString &path : pdf_paths)
+    for (const QUrl &url : urls)
     {
-        QVector<ScannedPage> pages;
-        QString error;
-        if (!PdfImporter::importPdf(path, dpi, pages, error))
-        {
-            const QString msg = error.isEmpty() ? tr("Failed to import PDF.") : error;
-            QMessageBox::critical(this, tr("PDF Import Failed"), msg);
-            return true;
-        }
+        const QString path = url.toLocalFile();
+        const QString suffix = QFileInfo(path).suffix().toLower();
 
-        for (const ScannedPage &p : pages)
-            imported.push_back(p);
+        if (suffix == QStringLiteral("pdf"))
+        {
+            QVector<ScannedPage> pages;
+            QString error;
+            if (!PdfImporter::importPdf(path, dpi, pages, error))
+            {
+                const QString msg = error.isEmpty() ? tr("Failed to import PDF.") : error;
+                QMessageBox::critical(this, tr("PDF Import Failed"), msg);
+                return true;
+            }
+            for (const ScannedPage &p : pages)
+                imported.push_back(p);
+        }
+        else
+        {
+            ScanImage::DecodeStatus status = ScanImage::DecodeStatus::OpenFailed;
+            ScannedPage page = ScannedPage::fromImageFile(path, &status);
+            if (page.rawScanImage().isNull())
+            {
+                QString reason;
+                switch (status)
+                {
+                case ScanImage::DecodeStatus::OpenFailed:
+                    reason = tr("Failed to open image file: %1").arg(path);
+                    break;
+                case ScanImage::DecodeStatus::UnsupportedFormat:
+                    reason = tr("Unsupported image format: %1").arg(path);
+                    break;
+                case ScanImage::DecodeStatus::ReadFailed:
+                    reason = tr("Failed to read image data: %1").arg(path);
+                    break;
+                case ScanImage::DecodeStatus::Ok:
+                    reason = tr("Failed to import image: %1").arg(path);
+                    break;
+                }
+                QMessageBox::critical(this, tr("Image Import Failed"), reason);
+                return true;
+            }
+            imported.push_back(page);
+        }
     }
 
     if (imported.isEmpty())
     {
-        QMessageBox::critical(this, tr("PDF Import Failed"), tr("No pages were imported."));
+        QMessageBox::critical(this, tr("Image Import Failed"), tr("No pages were imported."));
         return true;
     }
 
@@ -603,32 +635,35 @@ PageListWidget::showPageInfo(int index)
 
     layout->addLayout(source_form);
 
-    QGroupBox *request_group = new QGroupBox(tr("Request"));
-    QFormLayout *request_form = new QFormLayout(request_group);
+    if (page.hasRequest())
+    {
+        QGroupBox *request_group = new QGroupBox(tr("Request"));
+        QFormLayout *request_form = new QFormLayout(request_group);
 
-    QString request_size;
-    if (page.detectPageSize())
-    {
-        request_size = tr("Auto-detect");
+        QString request_size;
+        if (page.detectPageSize())
+        {
+            request_size = tr("Auto-detect");
+        }
+        else if (page.autoPageSize())
+        {
+            request_size = tr("Maximum area");
+        }
+        else
+        {
+            const QSizeF mm = page.scanAreaMm();
+            const QString paper = documentSizePaperNameForMm(mm);
+            request_size = paper.isEmpty()
+                ? tr("%1 x %2 mm").arg(mm.width(), 0, 'f', 0).arg(mm.height(), 0, 'f', 0)
+                : tr("%1 (%2 x %3 mm)").arg(paper).arg(mm.width(), 0, 'f', 0).arg(mm.height(), 0, 'f', 0);
+        }
+        request_form->addRow(tr("Page size"), new QLabel(request_size));
+        if (page.scanResolutionDpi() > 0)
+            request_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.scanResolutionDpi())));
+        if (!page.scanColorMode().isEmpty())
+            request_form->addRow(tr("Mode"), new QLabel(page.scanColorMode()));
+        layout->addWidget(request_group);
     }
-    else if (page.autoPageSize())
-    {
-        request_size = tr("Maximum area");
-    }
-    else
-    {
-        const QSizeF mm = page.scanAreaMm();
-        const QString paper = documentSizePaperNameForMm(mm);
-        request_size = paper.isEmpty()
-            ? tr("%1 x %2 mm").arg(mm.width(), 0, 'f', 0).arg(mm.height(), 0, 'f', 0)
-            : tr("%1 (%2 x %3 mm)").arg(paper).arg(mm.width(), 0, 'f', 0).arg(mm.height(), 0, 'f', 0);
-    }
-    request_form->addRow(tr("Page size"), new QLabel(request_size));
-    if (page.scanResolutionDpi() > 0)
-        request_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.scanResolutionDpi())));
-    if (!page.scanColorMode().isEmpty())
-        request_form->addRow(tr("Mode"), new QLabel(page.scanColorMode()));
-    layout->addWidget(request_group);
 
     QGroupBox *result_group = new QGroupBox(tr("Result"));
     QFormLayout *result_form = new QFormLayout(result_group);
@@ -638,8 +673,29 @@ PageListWidget::showPageInfo(int index)
         result_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.effectiveResolutionDpi())));
     if (page.hasEffectiveColorMode())
         result_form->addRow(tr("Mode"), new QLabel(page.effectiveColorMode()));
-    if (!page.rawScanImage().isNull())
+    const ScanImage &stored_image = page.rawScanImage();
+    if (!stored_image.isNull())
+    {
         result_form->addRow(tr("Image format"), new QLabel(page.imageFormatName()));
+        result_form->addRow(tr("Bit depth"), new QLabel(tr("%1 bits/sample, %2 bits/pixel")
+            .arg(stored_image.bitsPerSample()).arg(stored_image.depth())));
+
+        if (stored_image.hasIccProfile())
+        {
+            const QColorSpace space = stored_image.colorSpace();
+            QString name;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+            if (space.isValid())
+                name = space.description();
+#endif
+            if (name.isEmpty())
+                name = space.isValid() ? tr("ICC profile")
+                                       : tr("ICC profile (not parsed by Qt)");
+            const QString profile_text = tr("%1 (embedded, %2 bytes)")
+                .arg(name).arg(stored_image.iccProfile().size());
+            result_form->addRow(tr("Color profile"), new QLabel(profile_text));
+        }
+    }
     if (page.hasEffectiveResolutionDpi())
     {
         const QSizeF mm = page.physicalSizeMm(page.pixelSize());
