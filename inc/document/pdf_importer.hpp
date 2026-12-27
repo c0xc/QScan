@@ -30,12 +30,38 @@ class PdfImporter
 {
 public:
 
+    struct Error
+    {
+        enum class Cause
+        {
+            None,
+            Unavailable,
+            InvalidDpi,
+            OpenFailed,
+            NoPages,
+            RenderFailed
+        };
+
+        Cause cause = Cause::None;
+        //0-based; -1 when not page-specific
+        int page_index = -1;
+        //Affected input file
+        QString path;
+
+        //True when a failure is recorded
+        bool
+        hasError() const;
+
+        //True when no failure is recorded
+        explicit operator bool() const;
+    };
+
     //True when PDF import is available
     static bool
     isAvailable();
 
-    static bool
-    importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_pages, QString &error_out);
+    static Error
+    importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_pages);
 
 };
 

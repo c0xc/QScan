@@ -214,6 +214,106 @@ private:
 
 }
 
+QString
+exportErrorMessage(const DocumentExporter::Error &error)
+{
+    QString text;
+    switch (error.cause)
+    {
+        case DocumentExporter::Error::Cause::None:
+            text = QObject::tr("Unknown export error.");
+            break;
+        case DocumentExporter::Error::Cause::WrongMode:
+            text = QObject::tr("Exporter mode does not match.");
+            break;
+        case DocumentExporter::Error::Cause::EmptyOutputPath:
+            text = QObject::tr("Output path is empty.");
+            break;
+        case DocumentExporter::Error::Cause::EmptyImageFormat:
+            text = QObject::tr("Image format is empty.");
+            break;
+        case DocumentExporter::Error::Cause::UnsupportedFormat:
+            text = QObject::tr("Unsupported export format.");
+            break;
+        case DocumentExporter::Error::Cause::PageOutOfRange:
+            text = QObject::tr("Page does not exist.");
+            break;
+        case DocumentExporter::Error::Cause::NoPages:
+            text = QObject::tr("No pages to export.");
+            break;
+        case DocumentExporter::Error::Cause::NoImageData:
+            text = error.page_index >= 0
+                ? QObject::tr("Page %1 has no image data.").arg(error.page_index + 1)
+                : QObject::tr("No image data.");
+            break;
+        case DocumentExporter::Error::Cause::UnsupportedPageLayout:
+            text = QObject::tr("Page %1 has an unsupported pixel layout.")
+                .arg(error.page_index + 1);
+            break;
+        case DocumentExporter::Error::Cause::OutputDirectoryMissing:
+            text = QObject::tr("Output directory does not exist.");
+            break;
+        case DocumentExporter::Error::Cause::TemporaryFileFailed:
+            text = QObject::tr("Could not create temporary file.");
+            break;
+        case DocumentExporter::Error::Cause::TemporaryDirUnavailable:
+            text = QObject::tr("No temporary export directory.");
+            break;
+        case DocumentExporter::Error::Cause::OutputOpenFailed:
+            text = QObject::tr("Could not open output file.");
+            break;
+        case DocumentExporter::Error::Cause::OutputWriteFailed:
+            text = QObject::tr("Could not write output file.");
+            break;
+        case DocumentExporter::Error::Cause::EncoderCreateFailed:
+            text = QObject::tr("Could not create encoder.");
+            break;
+        case DocumentExporter::Error::Cause::EncodeFailed:
+            text = QObject::tr("Could not encode image.");
+            break;
+        case DocumentExporter::Error::Cause::FormatUnavailable:
+            text = QObject::tr("Export format is unavailable.");
+            break;
+        case DocumentExporter::Error::Cause::LosslessPdfUnavailable:
+            text = QObject::tr("Lossless PDF compression is unavailable.");
+            break;
+        case DocumentExporter::Error::Cause::PdfJpegUnavailable:
+            text = QObject::tr("PDF JPEG encoding is unavailable.");
+            break;
+        case DocumentExporter::Error::Cause::QpdfFailed:
+            text = QObject::tr("PDF writer failed.");
+            break;
+    }
+
+    const QString detail = error.detail.trimmed();
+    if (!detail.isEmpty())
+        text += QStringLiteral("\n") + detail;
+    return text;
+}
+
+QString
+pdfImportErrorMessage(const PdfImporter::Error &error)
+{
+    switch (error.cause)
+    {
+        case PdfImporter::Error::Cause::None:
+            return QObject::tr("Unknown PDF import error.");
+        case PdfImporter::Error::Cause::Unavailable:
+            return QObject::tr("PDF import is unavailable.");
+        case PdfImporter::Error::Cause::InvalidDpi:
+            return QObject::tr("Invalid DPI.");
+        case PdfImporter::Error::Cause::OpenFailed:
+            return QObject::tr("Could not open PDF.");
+        case PdfImporter::Error::Cause::NoPages:
+            return QObject::tr("PDF has no pages.");
+        case PdfImporter::Error::Cause::RenderFailed:
+            return error.page_index >= 0
+                ? QObject::tr("Could not render page %1.").arg(error.page_index + 1)
+                : QObject::tr("Could not render PDF.");
+    }
+    return QObject::tr("Unknown PDF import error.");
+}
+
 PageListWidget::PageListWidget(Document *doc, QWidget *parent)
               : QWidget(parent),
                 m_document(doc),
@@ -421,11 +521,11 @@ PageListWidget::tryImportDroppedFiles(const QList<QUrl> &urls, const QPoint &pos
         if (suffix == QStringLiteral("pdf"))
         {
             QVector<ScannedPage> pages;
-            QString error;
-            if (!PdfImporter::importPdf(path, dpi, pages, error))
+            const PdfImporter::Error error = PdfImporter::importPdf(path, dpi, pages);
+            if (error.hasError())
             {
-                const QString msg = error.isEmpty() ? tr("Failed to import PDF.") : error;
-                QMessageBox::critical(this, tr("PDF Import Failed"), msg);
+                QMessageBox::critical(this, tr("PDF Import Failed"),
+                    pdfImportErrorMessage(error));
                 return true;
             }
             for (const ScannedPage &p : pages)
@@ -1059,9 +1159,8 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
         const QList<QUrl> urls = m_owner->writeDragExportFiles(pages);
         if (urls.isEmpty())
         {
-            const QString error = m_owner->dragExportError();
             QMessageBox::critical(m_owner, QObject::tr("Export Failed"),
-                error.isEmpty() ? QObject::tr("Export failed.") : error);
+                exportErrorMessage(m_owner->dragExportError()));
             return;
         }
 
@@ -1089,9 +1188,10 @@ PageDragListWidget::startDrag(Qt::DropActions supported_actions)
 
     if (!m_eager)
     {
-        const QString error = m_owner->dragExportError();
-        if (!error.isEmpty())
-            QMessageBox::critical(m_owner, QObject::tr("Export Failed"), error);
+        const DocumentExporter::Error error = m_owner->dragExportError();
+        if (error.hasError())
+            QMessageBox::critical(m_owner, QObject::tr("Export Failed"),
+                exportErrorMessage(error));
     }
 }
 
@@ -1192,14 +1292,15 @@ PageDragMimeData::ensureFilesWritten() const
 QList<QUrl>
 PageListWidget::writeDragExportFiles(const QList<int> &pages)
 {
-    m_drag_export_error.clear();
+    m_drag_export_error = {};
 
     if (!m_document || pages.isEmpty())
         return QList<QUrl>();
 
     if (!m_drag_export_dir.isValid())
     {
-        m_drag_export_error = tr("No temporary export directory available.");
+        m_drag_export_error =
+            DocumentExporter::Error{DocumentExporter::Error::Cause::TemporaryDirUnavailable};
         return QList<QUrl>();
     }
 
@@ -1209,7 +1310,12 @@ PageListWidget::writeDragExportFiles(const QList<int> &pages)
     DocumentExporter exporter(*m_document, base, DocumentExporter::MultiPage);
     const QList<DocumentExporter::PageExportTarget> targets =
         exporter.plannedPageTargets(DocumentExporter::PNG, pages);
-    if (targets.isEmpty() || !exporter.exportPagesToPNG(targets))
+    if (targets.isEmpty())
+    {
+        m_drag_export_error = DocumentExporter::Error{DocumentExporter::Error::Cause::NoPages};
+        return QList<QUrl>();
+    }
+    if (!exporter.exportPagesToPNG(targets))
     {
         m_drag_export_error = exporter.lastError();
         return QList<QUrl>();
@@ -1223,7 +1329,7 @@ PageListWidget::writeDragExportFiles(const QList<int> &pages)
     return urls;
 }
 
-QString
+DocumentExporter::Error
 PageListWidget::dragExportError() const
 {
     return m_drag_export_error;
@@ -1232,7 +1338,7 @@ PageListWidget::dragExportError() const
 void
 PageListWidget::clearDragExportError()
 {
-    m_drag_export_error.clear();
+    m_drag_export_error = {};
 }
 
 QList<quint64>

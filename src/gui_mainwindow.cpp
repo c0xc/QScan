@@ -1554,8 +1554,8 @@ MainWindow::saveDocument()
     //Export failure dialog
     if (!ok)
     {
-        const QString err = exporter.lastError();
-        QMessageBox::critical(this, tr("Save Failed"), err.isEmpty() ? tr("Unknown error") : err);
+        QMessageBox::critical(this, tr("Save Failed"),
+            exportErrorMessage(exporter.lastError()));
         return false;
     }
 

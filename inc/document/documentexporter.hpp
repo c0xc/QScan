@@ -81,6 +81,48 @@ public:
     void
     setAutoTitle(bool auto_named = true);
 
+    struct Error
+    {
+        enum class Cause
+        {
+            None,
+            WrongMode,
+            EmptyOutputPath,
+            EmptyImageFormat,
+            UnsupportedFormat,
+            PageOutOfRange,
+            NoPages,
+            NoImageData,
+            UnsupportedPageLayout,
+            OutputDirectoryMissing,
+            TemporaryFileFailed,
+            TemporaryDirUnavailable,
+            OutputOpenFailed,
+            OutputWriteFailed,
+            EncoderCreateFailed,
+            EncodeFailed,
+            FormatUnavailable,
+            LosslessPdfUnavailable,
+            PdfJpegUnavailable,
+            QpdfFailed
+        };
+
+        Cause cause = Cause::None;
+        //0-based; -1 when not page-specific
+        int page_index = -1;
+        //Affected file when known
+        QString path;
+        //Raw Qt or library error text when available
+        QString detail;
+
+        //True when a failure is recorded
+        bool
+        hasError() const;
+
+        //True when no failure is recorded
+        explicit operator bool() const;
+    };
+
     //PDF mode; false = JPEG compression, true = lossless stored depth/ICC
     //False when requested mode unavailable
     bool
@@ -152,8 +194,8 @@ public:
     QStringList
     writtenFiles() const;
 
-    //User-facing error desc (TODO wrong)
-    QString
+    //Failure from last export; cause None when none
+    const Error &
     lastError() const;
 
 private:
@@ -166,8 +208,14 @@ private:
     bool m_auto_title;
     bool m_pdf_lossless;
     int m_pdf_jpeg_quality;
-    QString m_last_error;
+    Error m_last_error;
     QStringList m_written_files;
+
+    void
+    setError(Error::Cause cause,
+             int page_index = -1,
+             const QString &path = QString(),
+             const QString &detail = QString());
 
     bool
     startExport(ExportMode mode);
@@ -193,12 +241,10 @@ private:
 
 #ifdef HAVE_JPEG
     //Encodes 8-bit Gray/RGB JPEG bytes; 16-bit samples reduce per row
-    static bool
+    static Error
     encodeJpegToByteArray(const ScanImage &image,
                           int quality,
-                          QByteArray &out,
-                          //TODO fix error handling
-                          QString &error_out);
+                          QByteArray &out);
 
     //Baseline JPEG is 8-bit; 16-bit samples reduce per row
     bool

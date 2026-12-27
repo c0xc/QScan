@@ -34,6 +34,8 @@ class QEvent;
 class QDropEvent;
 
 #include "document/document.hpp"
+#include "document/documentexporter.hpp"
+#include "document/pdf_importer.hpp"
 
 /**
  * Widget displaying thumbnails of scanned pages.
@@ -69,8 +71,8 @@ public:
     QList<QUrl>
     writeDragExportFiles(const QList<int> &pages);
 
-    //Reason the last drag export failed; empty when fine
-    QString
+    //Failure from last drag export; cause None when fine
+    DocumentExporter::Error
     dragExportError() const;
 
     //Drops the drag export error, so an aborted drag shows no stale message
@@ -168,7 +170,7 @@ private:
     QPushButton *m_btn_delete;
 
     QTemporaryDir m_drag_export_dir;
-    QString m_drag_export_error;
+    DocumentExporter::Error m_drag_export_error;
 
     bool m_ignore_document_reorder;
     bool m_ignore_list_rows_moved;
@@ -204,5 +206,13 @@ private:
     viewportDropPos(QObject *obj, const QDropEvent *drop);
 
 };
+
+//Localized message for failed export
+QString
+exportErrorMessage(const DocumentExporter::Error &error);
+
+//Localized message for failed PDF import
+QString
+pdfImportErrorMessage(const PdfImporter::Error &error);
 
 #endif //GUI_PAGELISTWIDGET_HPP

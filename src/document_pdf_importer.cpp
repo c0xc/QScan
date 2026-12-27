@@ -68,6 +68,17 @@ flattenOnPaperWhite(const QImage &image)
 }
 
 bool
+PdfImporter::Error::hasError() const
+{
+    return cause != Cause::None;
+}
+
+PdfImporter::Error::operator bool() const
+{
+    return !hasError();
+}
+
+bool
 PdfImporter::isAvailable()
 {
 #if defined(QSCAN_HAVE_QTPDF)
@@ -77,37 +88,25 @@ PdfImporter::isAvailable()
 #endif
 }
 
-bool
-PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_pages, QString &error_out)
+PdfImporter::Error
+PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_pages)
 {
     out_pages.clear();
-    error_out.clear();
 
     if (dpi <= 0)
-    {
-        error_out = QStringLiteral("Invalid DPI");
-        return false;
-    }
+        return {Error::Cause::InvalidDpi, -1, path};
 
 #if !defined(QSCAN_HAVE_QTPDF)
-    Q_UNUSED(path);
-    error_out = QStringLiteral("PDF import is not available in this version");
-    return false;
+    return {Error::Cause::Unavailable, -1, path};
 #else
     QPdfDocument pdf;
     pdf.load(path);
     if (pdf.status() != QPdfDocument::Status::Ready)
-    {
-        error_out = QStringLiteral("Failed to open PDF");
-        return false;
-    }
+        return {Error::Cause::OpenFailed, -1, path};
 
     const int page_count = pdf.pageCount();
     if (page_count <= 0)
-    {
-        error_out = QStringLiteral("PDF has no pages");
-        return false;
-    }
+        return {Error::Cause::NoPages, -1, path};
 
     for (int page_index = 0; page_index < page_count; ++page_index)
     {
@@ -117,9 +116,8 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
         QImage image = pdf.render(page_index, px);
         if (image.isNull())
         {
-            error_out = QStringLiteral("Failed to render PDF page %1").arg(page_index + 1);
             out_pages.clear();
-            return false;
+            return {Error::Cause::RenderFailed, page_index, path};
         }
 
         ScannedPage page(flattenOnPaperWhite(image));
@@ -134,6 +132,6 @@ PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_p
         out_pages.push_back(page);
     }
 
-    return true;
+    return {};
 #endif
 }

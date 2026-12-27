@@ -42,6 +42,25 @@
 extern "C" {
 #include <png.h>
 }
+
+struct PngErrorContext
+{
+    char message[256] = {};
+};
+
+extern "C" void
+pngErrorExit(png_structp png, png_const_charp message)
+{
+    PngErrorContext *context =
+        static_cast<PngErrorContext *>(png_get_error_ptr(png));
+    if (context)
+    {
+        std::strncpy(context->message, message ? message : "",
+                     sizeof(context->message) - 1);
+        context->message[sizeof(context->message) - 1] = '\0';
+    }
+    longjmp(png_jmpbuf(png), 1);
+}
 #endif
 
 #ifdef HAVE_JPEG
@@ -174,16 +193,12 @@ formatPdfDateUtc(const QDateTime &dt)
 }
 
 #ifdef HAVE_QPDF
-static bool
+static DocumentExporter::Error
 applyPdfMetadataWithQpdf(QPDF &pdf,
                          const Document &doc,
                          const QString &title,
-                         const QString &author,
-                         //TODO fix error handling
-                         QString &error_out)
+                         const QString &author)
 {
-    error_out.clear();
-
     try
     {
         //Drop Qt version from XMP metadata ("Qt 6.11.2")
@@ -273,22 +288,21 @@ applyPdfMetadataWithQpdf(QPDF &pdf,
                 page_dict.replaceKey("/QScanPaper", pdfStr(paper.toUtf8().toStdString()));
         }
 
-        return true;
+        return {};
     }
     catch (const QPDFExc &e)
     {
-        error_out = QString::fromStdString(e.what());
-        return false;
+        return {DocumentExporter::Error::Cause::QpdfFailed, -1, {},
+                QString::fromStdString(e.what())};
     }
     catch (const std::exception &e)
     {
-        error_out = QString::fromStdString(e.what());
-        return false;
+        return {DocumentExporter::Error::Cause::QpdfFailed, -1, {},
+                QString::fromStdString(e.what())};
     }
     catch (...)
     {
-        error_out = QStringLiteral("Unknown QPDF error");
-        return false;
+        return {DocumentExporter::Error::Cause::QpdfFailed, -1, {}, {}};
     }
 }
 #endif
@@ -324,6 +338,17 @@ void
 DocumentExporter::setAutoTitle(bool auto_named)
 {
     m_auto_title = auto_named;
+}
+
+bool
+DocumentExporter::Error::hasError() const
+{
+    return cause != Cause::None;
+}
+
+DocumentExporter::Error::operator bool() const
+{
+    return !hasError();
 }
 
 bool
@@ -513,28 +538,37 @@ DocumentExporter::writtenFiles() const
     return m_written_files;
 }
 
-QString
+const DocumentExporter::Error &
 DocumentExporter::lastError() const
 {
     return m_last_error;
 }
 
+void
+DocumentExporter::setError(Error::Cause cause,
+                           int page_index,
+                           const QString &path,
+                           const QString &detail)
+{
+    m_last_error = Error{cause, page_index, path, detail};
+}
+
 bool
 DocumentExporter::startExport(ExportMode mode)
 {
-    m_last_error.clear();
+    setError(Error::Cause::None);
     m_written_files.clear();
 
     if (m_mode != mode)
     {
-        m_last_error = QStringLiteral("Export needs a differently configured exporter"); //TODO fix error handling
+        setError(Error::Cause::WrongMode);
         return false;
     }
 
     //Every export writes under output_path
     if (m_output_path.trimmed().isEmpty())
     {
-        m_last_error = QStringLiteral("Empty output path"); //TODO fix errors!
+        setError(Error::Cause::EmptyOutputPath);
         return false;
     }
 
@@ -565,24 +599,24 @@ DocumentExporter::exportImage(const QImage &image,
                              const QString &format,
                              const ScannedPage &page)
 {
-    m_last_error.clear();
+    setError(Error::Cause::None);
 
     if (path.trimmed().isEmpty())
     {
-        m_last_error = QStringLiteral("Empty output path");
+        setError(Error::Cause::EmptyOutputPath);
         return false;
     }
 
     if (image.isNull())
     {
-        m_last_error = QStringLiteral("No image data");
+        setError(Error::Cause::NoImageData);
         return false;
     }
 
     const QByteArray fmt = format.trimmed().toLower().toLatin1();
     if (fmt.isEmpty())
     {
-        m_last_error = QStringLiteral("Empty image format");
+        setError(Error::Cause::EmptyImageFormat);
         return false;
     }
 
@@ -596,7 +630,8 @@ DocumentExporter::exportImage(const QImage &image,
 
     if (!writer.write(image))
     {
-        m_last_error = writer.errorString();
+        setError(Error::Cause::OutputWriteFailed, -1, path,
+                 writer.errorString());
         return false;
     }
 
@@ -609,18 +644,21 @@ DocumentExporter::writePngFile(const ScanImage &image,
                                const ScannedPage &page,
                                const QString &path)
 {
+    PngErrorContext error_context{};
     FILE *fp = fopen(path.toLocal8Bit().constData(), "wb");
     if (!fp)
     {
-        m_last_error = QStringLiteral("Failed to open output PNG");
+        setError(Error::Cause::OutputOpenFailed, -1, path);
         return false;
     }
 
-    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING,
+                                               &error_context, pngErrorExit,
+                                               nullptr);
     if (!png)
     {
         fclose(fp);
-        m_last_error = QStringLiteral("Failed to create PNG encoder");
+        setError(Error::Cause::EncoderCreateFailed, -1, path);
         return false;
     }
 
@@ -628,9 +666,10 @@ DocumentExporter::writePngFile(const ScanImage &image,
     png_infop info = png_create_info_struct(png);
     if (!info || setjmp(png_jmpbuf(png)))
     {
+        const QString detail = QString::fromLocal8Bit(error_context.message);
         png_destroy_write_struct(&png, info ? &info : nullptr);
         fclose(fp);
-        m_last_error = QStringLiteral("Failed to encode PNG");
+        setError(Error::Cause::EncodeFailed, -1, path, detail);
         return false;
     }
 
@@ -696,15 +735,12 @@ DocumentExporter::writePngFile(const ScanImage &image,
 #endif
 
 #ifdef HAVE_JPEG
-bool
+DocumentExporter::Error
 DocumentExporter::encodeJpegToByteArray(const ScanImage &image,
                                         int quality,
-                                        QByteArray &out,
-                                        //TODO fix error handling
-                                        QString &error_out)
+                                        QByteArray &out)
 {
     out.clear();
-    error_out.clear();
 
     jmp_buf jump;
     struct jpeg_compress_struct cinfo;
@@ -718,11 +754,14 @@ DocumentExporter::encodeJpegToByteArray(const ScanImage &image,
     //libjpeg reports encoder errors through longjmp after this point
     if (setjmp(jump))
     {
+        char message[JMSG_LENGTH_MAX] = {};
+        (*cinfo.err->format_message)(
+            reinterpret_cast<jpeg_common_struct *>(&cinfo), message);
+        const QString detail = QString::fromLocal8Bit(message);
         jpeg_destroy_compress(&cinfo);
         if (buffer)
             free(buffer);
-        error_out = QStringLiteral("Failed to encode JPEG");
-        return false;
+        return {Error::Cause::EncodeFailed, -1, {}, detail};
     }
 
     jpeg_create_compress(&cinfo);
@@ -759,7 +798,7 @@ DocumentExporter::encodeJpegToByteArray(const ScanImage &image,
     jpeg_destroy_compress(&cinfo);
     out = QByteArray(reinterpret_cast<const char *>(buffer), (int)buffer_size);
     free(buffer);
-    return true;
+    return {};
 }
 
 bool
@@ -770,7 +809,7 @@ DocumentExporter::writeJpegFile(const ScanImage &image,
     FILE *fp = fopen(path.toLocal8Bit().constData(), "wb");
     if (!fp)
     {
-        m_last_error = QStringLiteral("Failed to open output JPEG");
+        setError(Error::Cause::OutputOpenFailed, -1, path);
         return false;
     }
 
@@ -784,9 +823,13 @@ DocumentExporter::writeJpegFile(const ScanImage &image,
     //libjpeg reports encoder errors through longjmp after this point
     if (setjmp(jump))
     {
+        char message[JMSG_LENGTH_MAX] = {};
+        (*cinfo.err->format_message)(
+            reinterpret_cast<jpeg_common_struct *>(&cinfo), message);
         jpeg_destroy_compress(&cinfo);
         fclose(fp);
-        m_last_error = QStringLiteral("Failed to encode JPEG");
+        setError(Error::Cause::EncodeFailed, -1, path,
+                 QString::fromLocal8Bit(message));
         return false;
     }
 
@@ -901,24 +944,24 @@ DocumentExporter::writePageImage(int page_index,
                                  const QString &path,
                                  ExportFormat format)
 {
-    m_last_error.clear();
+    setError(Error::Cause::None);
 
     if (format != PNG && format != JPG)
     {
         Q_ASSERT(false);
-        m_last_error = QStringLiteral("Unsupported export format");
+        setError(Error::Cause::UnsupportedFormat);
         return false;
     }
 
     if (page_index < 0 || page_index >= m_document.pageCount())
     {
-        m_last_error = QStringLiteral("No such page");
+        setError(Error::Cause::PageOutOfRange, page_index, path);
         return false;
     }
 
     if (path.trimmed().isEmpty())
     {
-        m_last_error = QStringLiteral("Empty output path");
+        setError(Error::Cause::EmptyOutputPath, page_index);
         return false;
     }
 
@@ -927,7 +970,7 @@ DocumentExporter::writePageImage(int page_index,
     const ScanImage scan_image = page.processedScanImage();
     if (scan_image.isNull())
     {
-        m_last_error = QStringLiteral("No image data");
+        setError(Error::Cause::NoImageData, page_index, path);
         return false;
     }
 
@@ -963,12 +1006,12 @@ DocumentExporter::writePageImage(int page_index,
 bool
 DocumentExporter::exportToPDF(const QString &path)
 {
-    m_last_error.clear();
+    setError(Error::Cause::None);
 
     //Reject empty documents and missing first page before creating a writer
     if (m_document.pageCount() <= 0)
     {
-        m_last_error = QStringLiteral("No pages to export");
+        setError(Error::Cause::NoPages, -1, path);
         return false;
     }
 
@@ -976,7 +1019,7 @@ DocumentExporter::exportToPDF(const QString &path)
     const ScanImage first_scan_image = first_page.processedScanImage();
     if (first_scan_image.isNull())
     {
-        m_last_error = QStringLiteral("Page 1 has no image data");
+        setError(Error::Cause::NoImageData, 0, path);
         return false;
     }
 
@@ -984,7 +1027,7 @@ DocumentExporter::exportToPDF(const QString &path)
     const QDir out_dir(out_info.absolutePath());
     if (!out_dir.exists())
     {
-        m_last_error = QStringLiteral("Output directory does not exist");
+        setError(Error::Cause::OutputDirectoryMissing, -1, path);
         return false;
     }
 
@@ -993,7 +1036,7 @@ DocumentExporter::exportToPDF(const QString &path)
     tmp.setAutoRemove(false);
     if (!tmp.open())
     {
-        m_last_error = QStringLiteral("Failed to create temporary PDF");
+        setError(Error::Cause::TemporaryFileFailed, -1, path);
         return false;
     }
     const QString tmp_path = tmp.fileName();
@@ -1002,7 +1045,7 @@ DocumentExporter::exportToPDF(const QString &path)
     const bool direct_available = supportsLosslessPdfExport();
     if (m_pdf_lossless && !direct_available)
     {
-        m_last_error = QStringLiteral("Lossless PDF export is not available.");
+        setError(Error::Cause::LosslessPdfUnavailable, -1, path);
         QFile::remove(tmp_path);
         return false;
     }
@@ -1033,7 +1076,7 @@ DocumentExporter::exportToPDF(const QString &path)
     }
     if (!QFile::rename(tmp_path, path))
     {
-        m_last_error = QStringLiteral("Failed to write output PDF");
+        setError(Error::Cause::OutputWriteFailed, -1, path);
         QFile::remove(tmp_path);
         return false;
     }
@@ -1057,7 +1100,7 @@ DocumentExporter::writePdfWithQt(const QString &path)
     const QImage first_image = first_page.processedImage();
     if (first_image.isNull())
     {
-        m_last_error = QStringLiteral("Page 1 has no image data");
+        setError(Error::Cause::NoImageData, 0, path);
         return false;
     }
 
@@ -1077,7 +1120,7 @@ DocumentExporter::writePdfWithQt(const QString &path)
     QPainter painter;
     if (!painter.begin(&writer))
     {
-        m_last_error = QStringLiteral("Failed to create PDF");
+        setError(Error::Cause::OutputWriteFailed, -1, path);
         return false;
     }
 
@@ -1090,7 +1133,7 @@ DocumentExporter::writePdfWithQt(const QString &path)
         const QImage image = first ? first_image : page.processedImage();
         if (image.isNull())
         {
-            m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
+            setError(Error::Cause::NoImageData, i, path);
             painter.end();
             return false;
         }
@@ -1111,7 +1154,7 @@ DocumentExporter::writePdfWithQt(const QString &path)
         {
             if (!writer.newPage())
             {
-                m_last_error = QStringLiteral("Failed to create new PDF page");
+                setError(Error::Cause::OutputWriteFailed, i, path);
                 painter.end();
                 return false;
             }
@@ -1138,7 +1181,7 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
 {
 #ifndef HAVE_QPDF
     Q_UNUSED(path);
-    m_last_error = QStringLiteral("PDF export is not available in this version");
+    setError(Error::Cause::FormatUnavailable, -1, path);
     return false;
 #else
     try
@@ -1159,7 +1202,7 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
             const ScanImage image = page.processedScanImage();
             if (image.isNull())
             {
-                m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
+                setError(Error::Cause::NoImageData, i, path);
                 return false;
             }
 
@@ -1167,7 +1210,7 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
             const int bits = image.bitsPerSample();
             if ((channels != 1 && channels != 3) || (bits != 8 && bits != 16))
             {
-                m_last_error = QStringLiteral("Page %1 has unsupported sample layout").arg(i + 1);
+                setError(Error::Cause::UnsupportedPageLayout, i, path);
                 return false;
             }
 
@@ -1188,15 +1231,17 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
             else
             {
 #ifdef HAVE_JPEG
-                QString jpeg_error;
-                if (!encodeJpegToByteArray(image, m_pdf_jpeg_quality, stream_data, jpeg_error))
+                Error jpeg_error =
+                    encodeJpegToByteArray(image, m_pdf_jpeg_quality, stream_data);
+                if (jpeg_error.hasError())
                 {
+                    jpeg_error.path = path;
                     m_last_error = jpeg_error;
                     return false;
                 }
                 stream_bits = 8;
 #else
-                m_last_error = QStringLiteral("JPEG PDF encoding is not available.");
+                setError(Error::Cause::PdfJpegUnavailable, -1, path);
                 return false;
 #endif
             }
@@ -1301,10 +1346,12 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
         const QFileInfo out_info(m_output_path);
         const QString title = m_auto_title ? out_info.completeBaseName() : m_title;
         const QString author = m_author.trimmed();
-        QString qpdf_err;
-        if (!applyPdfMetadataWithQpdf(pdf, m_document, title, author, qpdf_err))
+        Error metadata_error =
+            applyPdfMetadataWithQpdf(pdf, m_document, title, author);
+        if (metadata_error.hasError())
         {
-            m_last_error = qpdf_err;
+            metadata_error.path = path;
+            m_last_error = metadata_error;
             return false;
         }
 
@@ -1317,17 +1364,19 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
     }
     catch (const QPDFExc &e)
     {
-        m_last_error = QString::fromStdString(e.what());
+        setError(Error::Cause::QpdfFailed, -1, path,
+                 QString::fromStdString(e.what()));
         return false;
     }
     catch (const std::exception &e)
     {
-        m_last_error = QString::fromStdString(e.what());
+        setError(Error::Cause::QpdfFailed, -1, path,
+                 QString::fromStdString(e.what()));
         return false;
     }
     catch (...)
     {
-        m_last_error = QStringLiteral("Unknown QPDF error");
+        setError(Error::Cause::QpdfFailed, -1, path);
         return false;
     }
 #endif
@@ -1336,16 +1385,16 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
 bool
 DocumentExporter::exportToTIFF(const QString &path)
 {
-    m_last_error.clear();
+    setError(Error::Cause::None);
 
 #ifndef HAVE_TIFF
     Q_UNUSED(path);
-    m_last_error = QStringLiteral("TIFF export is not available in this version");
+    setError(Error::Cause::FormatUnavailable, -1, path);
     return false;
 #else
     if (m_document.pageCount() <= 0)
     {
-        m_last_error = QStringLiteral("No pages to export");
+        setError(Error::Cause::NoPages, -1, path);
         return false;
     }
 
@@ -1353,7 +1402,7 @@ DocumentExporter::exportToTIFF(const QString &path)
     const QDir out_dir(out_info.absolutePath());
     if (!out_dir.exists())
     {
-        m_last_error = QStringLiteral("Output directory does not exist");
+        setError(Error::Cause::OutputDirectoryMissing, -1, path);
         return false;
     }
 
@@ -1365,7 +1414,7 @@ DocumentExporter::exportToTIFF(const QString &path)
     ::TIFF *tiff_file = TIFFOpen(path.toLocal8Bit().constData(), "w");
     if (!tiff_file)
     {
-        m_last_error = QStringLiteral("Failed to create TIFF file");
+        setError(Error::Cause::OutputOpenFailed, -1, path);
         return false;
     }
 
@@ -1376,7 +1425,7 @@ DocumentExporter::exportToTIFF(const QString &path)
         const ScanImage image = page.processedScanImage();
         if (image.isNull())
         {
-            m_last_error = QStringLiteral("Page %1 has no image data").arg(i + 1);
+            setError(Error::Cause::NoImageData, i, path);
             TIFFClose(tiff_file);
             return false;
         }
@@ -1453,7 +1502,7 @@ DocumentExporter::exportToTIFF(const QString &path)
             uchar *row_data = const_cast<uchar *>(image.constScanLine((int)row));
             if (TIFFWriteScanline(tiff_file, row_data, row, 0) < 0)
             {
-                m_last_error = QStringLiteral("Failed to write TIFF page %1").arg(i + 1);
+                setError(Error::Cause::OutputWriteFailed, i, path);
                 TIFFClose(tiff_file);
                 return false;
             }
@@ -1474,7 +1523,7 @@ DocumentExporter::writePages(ExportFormat format,
 {
     if (targets.isEmpty())
     {
-        m_last_error = QStringLiteral("No pages to export");
+        setError(Error::Cause::NoPages);
         return false;
     }
 
