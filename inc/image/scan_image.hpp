@@ -33,6 +33,8 @@ class ScanImage
 {
 public:
 
+    //TODO add output JPEG compression
+
     enum FormatFlag
     {
         FormatGray = 0x01,

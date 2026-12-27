@@ -130,6 +130,10 @@ public:
     int
     pageCount() const;
 
+    //true when any page raw image stores 16-bit samples
+    bool
+    has16BitPages() const;
+
     //reset to an empty document: remove all pages and clear unsaved state
     void
     clear();

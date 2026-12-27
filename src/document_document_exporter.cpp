@@ -22,6 +22,7 @@
 #include "core/classlogger.hpp"
 #include "processing/page_renderer.hpp"
 
+#include <cstdlib>
 #include <cstring>
 #include <setjmp.h>
 #include <utility>
@@ -35,6 +36,7 @@
 #include <QPdfWriter>
 #include <QStringList>
 #include <QTemporaryFile>
+#include <QtEndian>
 
 #ifdef HAVE_PNG
 extern "C" {
@@ -177,6 +179,7 @@ applyPdfMetadataWithQpdf(QPDF &pdf,
                          const Document &doc,
                          const QString &title,
                          const QString &author,
+                         //TODO fix error handling
                          QString &error_out)
 {
     error_out.clear();
@@ -298,7 +301,9 @@ DocumentExporter::DocumentExporter(const Document &document,
                 : m_document(document),
                   m_output_path(output_path),
                   m_mode(mode),
-                  m_auto_title(true)
+                  m_auto_title(true),
+                  m_pdf_lossless(false),
+                  m_pdf_jpeg_quality(jpegQualityDefault())
 {
 }
 
@@ -319,6 +324,42 @@ void
 DocumentExporter::setAutoTitle(bool auto_named)
 {
     m_auto_title = auto_named;
+}
+
+bool
+DocumentExporter::setPdfLossless(bool lossless)
+{
+    if (lossless && !supportsLosslessPdfExport())
+        return false;
+    m_pdf_lossless = lossless;
+    return true;
+}
+
+bool
+DocumentExporter::setPdfJpegQuality(int quality)
+{
+    if (!supportsPdfJpegQuality())
+        return false;
+    m_pdf_jpeg_quality = qBound(jpegQualityMin(), quality, jpegQualityMax());
+    return true;
+}
+
+int
+DocumentExporter::jpegQualityMin()
+{
+    return 10;
+}
+
+int
+DocumentExporter::jpegQualityMax()
+{
+    return 100;
+}
+
+int
+DocumentExporter::jpegQualityDefault()
+{
+    return 75;
 }
 
 bool
@@ -345,6 +386,16 @@ DocumentExporter::supportsLosslessPdfExport()
 {
 #ifdef HAVE_QPDF
     return true;
+#else
+    return false;
+#endif
+}
+
+bool
+DocumentExporter::supportsPdfJpegQuality()
+{
+#ifdef HAVE_JPEG
+    return supportsLosslessPdfExport();
 #else
     return false;
 #endif
@@ -646,6 +697,72 @@ DocumentExporter::writePngFile(const ScanImage &image,
 
 #ifdef HAVE_JPEG
 bool
+DocumentExporter::encodeJpegToByteArray(const ScanImage &image,
+                                        int quality,
+                                        QByteArray &out,
+                                        //TODO fix error handling
+                                        QString &error_out)
+{
+    out.clear();
+    error_out.clear();
+
+    jmp_buf jump;
+    struct jpeg_compress_struct cinfo;
+    struct jpeg_error_mgr jerr;
+    cinfo.err = jpeg_std_error(&jerr);
+    jerr.error_exit = &DocumentExporter::jpegErrorExit;
+    cinfo.client_data = &jump;
+    unsigned char *buffer = nullptr;
+    unsigned long buffer_size = 0;
+
+    //libjpeg reports encoder errors through longjmp after this point
+    if (setjmp(jump))
+    {
+        jpeg_destroy_compress(&cinfo);
+        if (buffer)
+            free(buffer);
+        error_out = QStringLiteral("Failed to encode JPEG");
+        return false;
+    }
+
+    jpeg_create_compress(&cinfo);
+    jpeg_mem_dest(&cinfo, &buffer, &buffer_size);
+
+    //JPEG encoder accepts 8-bit gray or RGB input only
+    cinfo.image_width = (JDIMENSION)image.width();
+    cinfo.image_height = (JDIMENSION)image.height();
+    cinfo.input_components = image.channelCount();
+    cinfo.in_color_space = image.isGrayscale() ? JCS_GRAYSCALE : JCS_RGB;
+    jpeg_set_defaults(&cinfo);
+    jpeg_set_quality(&cinfo, qBound(jpegQualityMin(), quality, jpegQualityMax()), TRUE);
+    jpeg_start_compress(&cinfo, TRUE);
+
+    //16-bit scans reduce into one scanline buffer per row
+    std::vector<JSAMPLE> row((size_t)image.width() * (size_t)cinfo.input_components);
+    JSAMPROW row_pointer = row.data();
+    for (int y = 0; y < image.height(); ++y)
+    {
+        if (image.bitsPerSample() == 8)
+        {
+            std::memcpy(row.data(), image.constScanLine(y), row.size());
+        }
+        else
+        {
+            const quint16 *src = image.constScanLine16(y);
+            for (size_t i = 0; i < row.size(); ++i)
+                row[i] = sample16To8Bit(src[i]);
+        }
+        jpeg_write_scanlines(&cinfo, &row_pointer, 1);
+    }
+
+    jpeg_finish_compress(&cinfo);
+    jpeg_destroy_compress(&cinfo);
+    out = QByteArray(reinterpret_cast<const char *>(buffer), (int)buffer_size);
+    free(buffer);
+    return true;
+}
+
+bool
 DocumentExporter::writeJpegFile(const ScanImage &image,
                                 const ScannedPage &page,
                                 const QString &path)
@@ -882,10 +999,21 @@ DocumentExporter::exportToPDF(const QString &path)
     const QString tmp_path = tmp.fileName();
     tmp.close();
 
-    bool ok = false;
-    if (supportsLosslessPdfExport())
+    const bool direct_available = supportsLosslessPdfExport();
+    if (m_pdf_lossless && !direct_available)
     {
-        Debug(QS("PDF export: direct QPDF image embedding"));
+        m_last_error = QStringLiteral("Lossless PDF export is not available.");
+        QFile::remove(tmp_path);
+        return false;
+    }
+
+    bool direct = direct_available;
+    if (!m_pdf_lossless && !hasDirectEncoder(JPG))
+        direct = false;
+    bool ok = false;
+    if (direct)
+    {
+        Debug(QS("PDF export: direct QPDF %s", m_pdf_lossless ? "lossless" : "JPEG"));
         ok = writePdfWithQpdf(tmp_path);
     }
     else
@@ -1043,22 +1171,46 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
                 return false;
             }
 
-            //PDF 16-bit image samples are big-endian; ScanImage stores host order
-            QByteArray samples = image.samples();
-            if (bits == 16)
+            QByteArray stream_data;
+            int stream_bits = bits;
+            if (m_pdf_lossless)
             {
-                for (int j = 0; j + 1 < samples.size(); j += 2)
-                    std::swap(samples[j], samples[j + 1]);
+                //PDF 16-bit image samples are big-endian; ScanImage stores host order
+                stream_data = image.samples();
+                if (bits == 16)
+                {
+                    quint16 *samples = reinterpret_cast<quint16 *>(stream_data.data());
+                    const int sample_count = stream_data.size() / 2;
+                    for (int i = 0; i < sample_count; ++i)
+                        samples[i] = qToBigEndian(samples[i]);
+                }
+            }
+            else
+            {
+#ifdef HAVE_JPEG
+                QString jpeg_error;
+                if (!encodeJpegToByteArray(image, m_pdf_jpeg_quality, stream_data, jpeg_error))
+                {
+                    m_last_error = jpeg_error;
+                    return false;
+                }
+                stream_bits = 8;
+#else
+                m_last_error = QStringLiteral("JPEG PDF encoding is not available.");
+                return false;
+#endif
             }
 
             QPDFObjectHandle image_obj = pdf.makeIndirectObject(
-                QPDFObjectHandle::newStream(&pdf, std::string(samples.constData(), samples.size())));
+                QPDFObjectHandle::newStream(&pdf, std::string(stream_data.constData(), stream_data.size())));
             QPDFObjectHandle image_dict = image_obj.getDict();
             image_dict.replaceKey("/Type", QPDFObjectHandle::newName("/XObject"));
             image_dict.replaceKey("/Subtype", QPDFObjectHandle::newName("/Image"));
             image_dict.replaceKey("/Width", QPDFObjectHandle::newInteger(image.width()));
             image_dict.replaceKey("/Height", QPDFObjectHandle::newInteger(image.height()));
-            image_dict.replaceKey("/BitsPerComponent", QPDFObjectHandle::newInteger(bits));
+            image_dict.replaceKey("/BitsPerComponent", QPDFObjectHandle::newInteger(stream_bits));
+            if (!m_pdf_lossless)
+                image_dict.replaceKey("/Filter", QPDFObjectHandle::newName("/DCTDecode"));
 
             QPDFObjectHandle colorspace = QPDFObjectHandle::newName(
                 channels == 1 ? "/DeviceGray" : "/DeviceRGB");
@@ -1159,6 +1311,7 @@ DocumentExporter::writePdfWithQpdf(const QString &path)
         QPDFWriter writer(pdf, path.toLocal8Bit().constData());
         writer.setStaticID(true);
         writer.setCompressStreams(true);
+        writer.setMinimumPDFVersion("1.4");
         writer.write();
         return true;
     }

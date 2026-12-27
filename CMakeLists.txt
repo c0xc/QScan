@@ -69,6 +69,7 @@ endif()
 
 if(QSCAN_HAVE_QTSVG)
     message(STATUS "QtSvg enabled: SVG icons supported")
+    add_compile_definitions(QSCAN_HAVE_QTSVG=1)
 else()
     message(STATUS "QtSvg disabled: SVG icons may not render")
 endif()
@@ -229,6 +230,7 @@ set(SOURCES
     
     # GUI
     src/gui_mainwindow.cpp
+    src/gui_settings_window.cpp
     src/gui_scan_preview_widget.cpp
     src/gui_page_list_widget.cpp
     src/gui_image_view_widget.cpp
@@ -257,6 +259,7 @@ set(HEADERS_WITH_MOC
     inc/scan/scan_manager.hpp
     inc/scan/document_scan_controller.hpp
     inc/gui/mainwindow.hpp
+    inc/gui/settingswindow.hpp
     inc/gui/scanpreviewwidget.hpp
     inc/gui/pagelistwidget.hpp
     inc/gui/imageviewwidget.hpp

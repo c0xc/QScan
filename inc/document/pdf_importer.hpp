@@ -30,6 +30,10 @@ class PdfImporter
 {
 public:
 
+    //True when PDF import is available
+    static bool
+    isAvailable();
+
     static bool
     importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_pages, QString &error_out);
 

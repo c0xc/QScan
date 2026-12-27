@@ -79,9 +79,11 @@ private slots:
     void
     onQuitClicked();
 
-    //Show version, runtime Qt and buildinfo fields in About dialog
     void
     onAboutRequested();
+
+    void
+    onSettingsRequested();
 
     void
     onPageScanned(const ScanImage &image, const qscan::ScanPageInfo &page_info);
@@ -163,7 +165,7 @@ private:
     //Backend components
     ScanSource *m_scan_source;
     Document *m_document;
-    
+
     //Processing components
     ScanCropDetector *m_scan_crop_detector;
     CameraCropDetector *m_camera_crop_detector;
@@ -179,7 +181,7 @@ private:
     QLabel *m_scanner_status_label;
     QLabel *m_page_status_label;
     MobileSessionWidget *m_session_widget;
-    
+
     //State
     ScanControlPanel::CropMode m_crop_mode;
     int m_current_page_index;
@@ -209,6 +211,7 @@ private:
     QAction *m_act_reset;
     QAction *m_act_quit;
     QAction *m_act_about;
+    QAction *m_act_settings;
     QAction *m_act_open_image;
 
     //refuses the close while unsaved changes remain and the user cancels
@@ -285,7 +288,6 @@ private:
     void
     showPreviewWithCrop(const QImage &image, const QRectF &crop_rect_norm);
 
-    //Shows selected page when valid, otherwise placeholder
     void
     showSelectedPageOrPlaceholder();
 

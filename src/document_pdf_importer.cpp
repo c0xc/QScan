@@ -68,6 +68,16 @@ flattenOnPaperWhite(const QImage &image)
 }
 
 bool
+PdfImporter::isAvailable()
+{
+#if defined(QSCAN_HAVE_QTPDF)
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool
 PdfImporter::importPdf(const QString &path, int dpi, QVector<ScannedPage> &out_pages, QString &error_out)
 {
     out_pages.clear();

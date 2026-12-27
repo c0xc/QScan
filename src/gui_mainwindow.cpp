@@ -19,6 +19,7 @@
 ****************************************************************************/
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -35,6 +36,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QAbstractSpinBox>
+#include <QPushButton>
 #include <QStyle>
 #include <QStandardPaths>
 #include <QTabBar>
@@ -57,7 +59,9 @@
 #include "gui/mainwindow.hpp"
 #include "core/buildinfo.hpp"
 #include "core/profilesettings.hpp"
+#include "document/pdf_importer.hpp"
 #include "gui/imageviewwidget.hpp"
+#include "gui/settingswindow.hpp"
 #include "processing/page_renderer.hpp"
 
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
@@ -205,6 +209,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             m_wait_cursor_active(false),
             m_act_reset(0),
             m_act_about(0),
+            m_act_settings(0),
             m_act_open_image(0)
 {
     resize(1200, 700);
@@ -457,6 +462,11 @@ MainWindow::createActions()
     connect(m_act_quit, SIGNAL(triggered()),
             this, SLOT(onQuitClicked()));
 
+    m_act_settings = new QAction(tr("&Settings..."), this);
+    m_act_settings->setToolTip(tr("Application settings"));
+    connect(m_act_settings, SIGNAL(triggered()),
+            this, SLOT(onSettingsRequested()));
+
     m_act_about = new QAction(tr("&About QScan..."), this);
     m_act_about->setToolTip(tr("About QScan"));
     connect(m_act_about, SIGNAL(triggered()),
@@ -501,6 +511,7 @@ MainWindow::createToolbar()
     menu->addAction(m_act_save);
     menu->addAction(m_act_reset);
     menu->addSeparator();
+    menu->addAction(m_act_settings);
     menu->addAction(m_act_about);
     menu->addSeparator();
     menu->addAction(m_act_quit);
@@ -1441,6 +1452,45 @@ MainWindow::saveDocument()
     //Call exporter - container (PDF/TIFF), or image file(s)
     QList<int> pages = m_page_list ? m_page_list->selectedPageIndices() : QList<int>();
 
+    bool pdf_lossless = false;
+    int pdf_jpeg_quality = DocumentExporter::jpegQualityDefault();
+    if (format == DocumentExporter::PDF)
+    {
+        if (settings)
+        {
+            pdf_lossless = DocumentExporter::supportsLosslessPdfExport()
+                && settings->variant("ui.pdf_lossless", false).toBool();
+            if (DocumentExporter::supportsPdfJpegQuality())
+                pdf_jpeg_quality = settings->variant(
+                    "ui.pdf_jpeg_quality", DocumentExporter::jpegQualityDefault()).toInt();
+        }
+
+        const bool has_16bit = m_document->has16BitPages();
+        const bool warning_dismissed = settings
+            && settings->variant("ui.pdf_16bit_warning_dismissed", false).toBool();
+        if (!pdf_lossless && has_16bit && !warning_dismissed)
+        {
+            QMessageBox warning_box(this);
+            warning_box.setIcon(QMessageBox::Information);
+            warning_box.setWindowTitle(tr("PDF Compression"));
+            warning_box.setText(tr("16-bit pages will be saved as 8-bit JPEG."));
+            QPushButton *save_button = warning_box.addButton(
+                tr("Save"), QMessageBox::AcceptRole);
+            warning_box.addButton(QMessageBox::Cancel);
+            QCheckBox *dont_show_check = new QCheckBox(
+                tr("Don't show this warning again"));
+            warning_box.setCheckBox(dont_show_check);
+            warning_box.exec();
+            if (warning_box.clickedButton() != save_button)
+                return false;
+            if (dont_show_check->isChecked() && settings)
+            {
+                settings->setVariant("ui.pdf_16bit_warning_dismissed", true);
+                settings->save();
+            }
+        }
+    }
+
     //One or many files is the caller's decision, passed as the exporter mode
     const bool per_page = (format == DocumentExporter::PNG || format == DocumentExporter::JPG)
         && pages.size() > 1;
@@ -1450,6 +1500,10 @@ MainWindow::saveDocument()
     bool ok = false;
     if (format == DocumentExporter::PDF)
     {
+        if (DocumentExporter::supportsLosslessPdfExport())
+            exporter.setPdfLossless(pdf_lossless);
+        if (DocumentExporter::supportsPdfJpegQuality())
+            exporter.setPdfJpegQuality(pdf_jpeg_quality);
         ok = exporter.exportToPDF();
     }
     else if (format == DocumentExporter::TIFF)
@@ -1511,7 +1565,7 @@ MainWindow::saveDocument()
 
     //Export success: brief status bar note, no dialog
     if (m_status_bar)
-        m_status_bar->showMessage(tr("Saved!"), 3000);
+        m_status_bar->showMessage(tr("File saved!"), 3000);
     return true;
 }
 
@@ -1548,17 +1602,60 @@ MainWindow::onAboutRequested()
     const QString build_info_path = QDir(QCoreApplication::applicationDirPath())
         .filePath(QStringLiteral("../share/qscan/buildinfo.txt"));
     qscan::BuildInfo build_info(build_info_path);
-    if (build_info.load())
+    const bool has_build_info = build_info.load();
+    if (has_build_info)
     {
-        add_row(QStringLiteral("Build OS"), build_info.buildOs());
+        add_row(QStringLiteral("Operating system"), build_info.buildOs());
         add_row(QStringLiteral("Compiler"), build_info.compiler());
-        add_row(QStringLiteral("GStreamer"), build_info.gstreamer());
-        add_row(QStringLiteral("QPDF"), build_info.qpdf());
-        add_row(QStringLiteral("OpenCV"), build_info.opencv());
-        add_row(QStringLiteral("TIFF"), build_info.tiff());
-        add_row(QStringLiteral("Mobile source"), build_info.mobileSource());
+    }
+
+    QLabel *modules_heading = new QLabel(QStringLiteral("Enabled modules"));
+    fields->addRow(modules_heading);
+    auto add_module = [&add_row](const QString &label, bool enabled)
+    {
+        add_row(label, enabled ? QStringLiteral("ON") : QStringLiteral("OFF"));
+    };
+    add_module(QStringLiteral("PDF import (QtPdf)"), PdfImporter::isAvailable());
+#if defined(QSCAN_HAVE_QTSVG)
+    add_module(QStringLiteral("SVG icons (QtSvg)"), true);
+#else
+    add_module(QStringLiteral("SVG icons (QtSvg)"), false);
+#endif
+#if defined(USE_GSTREAMER)
+    add_row(QStringLiteral("Webcam capture"), QStringLiteral("GStreamer"));
+#elif defined(USE_QTCAMERA)
+    add_row(QStringLiteral("Webcam capture"), QStringLiteral("Qt Multimedia"));
+#else
+    add_row(QStringLiteral("Webcam capture"), QStringLiteral("OFF"));
+#endif
+#if defined(HAVE_OPENCV)
+    add_module(QStringLiteral("Auto-crop (OpenCV)"), true);
+#else
+    add_module(QStringLiteral("Auto-crop (OpenCV)"), false);
+#endif
+    add_module(QStringLiteral("PDF lossless (QPDF)"),
+               DocumentExporter::supportsLosslessPdfExport());
+    add_module(QStringLiteral("TIFF export (libtiff)"),
+               DocumentExporter::supportsFormat(DocumentExporter::TIFF));
+#if defined(QSCAN_ENABLE_MOBILE_SOURCE)
+    add_module(QStringLiteral("Mobile source"), true);
+#else
+    add_module(QStringLiteral("Mobile source"), false);
+#endif
+#if defined(HAVE_PNG)
+    add_module(QStringLiteral("PNG encoder (libpng)"), true);
+#else
+    add_module(QStringLiteral("PNG encoder (libpng)"), false);
+#endif
+#if defined(HAVE_JPEG)
+    add_module(QStringLiteral("JPEG encoder (libjpeg)"), true);
+#else
+    add_module(QStringLiteral("JPEG encoder (libjpeg)"), false);
+#endif
+    if (has_build_info)
+    {
         add_row(QStringLiteral("Commit"), build_info.commit());
-        add_row(QStringLiteral("Built"), build_info.builtAt());
+        add_row(QStringLiteral("Date"), build_info.builtAt());
     }
 
     layout->addLayout(fields);
@@ -1568,6 +1665,13 @@ MainWindow::onAboutRequested()
     layout->addWidget(buttons);
 
     dialog.exec();
+}
+
+void
+MainWindow::onSettingsRequested()
+{
+    SettingsWindow window(this);
+    window.exec();
 }
 
 void

@@ -81,6 +81,28 @@ public:
     void
     setAutoTitle(bool auto_named = true);
 
+    //PDF mode; false = JPEG compression, true = lossless stored depth/ICC
+    //False when requested mode unavailable
+    bool
+    setPdfLossless(bool lossless);
+
+    //PDF JPEG quality; clamped to jpegQualityMin()..jpegQualityMax()
+    //False when PDF JPEG quality unavailable
+    bool
+    setPdfJpegQuality(int quality);
+
+    //Lowest accepted JPEG encoder quality
+    static int
+    jpegQualityMin();
+
+    //Highest accepted JPEG encoder quality
+    static int
+    jpegQualityMax();
+
+    //Default JPEG quality for encoded output
+    static int
+    jpegQualityDefault();
+
     //List of planned pages and their filenames
     QList<PageExportTarget>
     plannedPageTargets(ExportFormat format,
@@ -97,6 +119,10 @@ public:
     //True when PDF export embeds stored scan samples with stored depth, channels and ICC
     static bool
     supportsLosslessPdfExport();
+
+    //True when PDF JPEG quality can be configured
+    static bool
+    supportsPdfJpegQuality();
 
     //Whole document into output_path; SingleFile only
     bool
@@ -138,6 +164,8 @@ private:
     QString m_author;
     QString m_title;
     bool m_auto_title;
+    bool m_pdf_lossless;
+    int m_pdf_jpeg_quality;
     QString m_last_error;
     QStringList m_written_files;
 
@@ -164,6 +192,14 @@ private:
 #endif
 
 #ifdef HAVE_JPEG
+    //Encodes 8-bit Gray/RGB JPEG bytes; 16-bit samples reduce per row
+    static bool
+    encodeJpegToByteArray(const ScanImage &image,
+                          int quality,
+                          QByteArray &out,
+                          //TODO fix error handling
+                          QString &error_out);
+
     //Baseline JPEG is 8-bit; 16-bit samples reduce per row
     bool
     writeJpegFile(const ScanImage &image,

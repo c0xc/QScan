@@ -192,6 +192,17 @@ Document::pageCount() const
     return m_pages.size();
 }
 
+bool
+Document::has16BitPages() const
+{
+    for (const ScannedPage &page : m_pages)
+    {
+        if (page.rawScanImage().bitsPerSample() == 16)
+            return true;
+    }
+    return false;
+}
+
 void
 Document::clear()
 {
