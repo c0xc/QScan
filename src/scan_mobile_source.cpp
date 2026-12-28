@@ -184,7 +184,7 @@ MobileSource::SoapResponse::setTransportFault(bool timed_out)
     if (timed_out || network_error == QNetworkReply::TimeoutError)
     {
         fault.code = QStringLiteral("SERVICE_TIMEOUT");
-        fault.reason = QObject::tr("The AnyScan service did not answer in time.");
+        fault.reason = QObject::tr("The mobile scan service did not respond in time.");
         return;
     }
 
@@ -194,12 +194,12 @@ MobileSource::SoapResponse::setTransportFault(bool timed_out)
         || network_error == QNetworkReply::NetworkSessionFailedError)
     {
         fault.code = QStringLiteral("SERVICE_UNREACHABLE");
-        fault.reason = QObject::tr("The AnyScan service is not reachable.");
+        fault.reason = QObject::tr("The mobile scan service is not reachable.");
         return;
     }
 
     fault.code = QStringLiteral("TRANSPORT_ERROR");
-    fault.reason = QObject::tr("The AnyScan service connection failed.");
+    fault.reason = QObject::tr("Could not connect to the mobile scan service.");
 }
 
 MobileSource::MobileSource(const QString &device_identifier,
@@ -265,7 +265,7 @@ MobileSource::enumerateDevices()
     }
 
     devices.append(ScanDeviceInfo(QStringLiteral("mobile:anyscan"),
-                                  QObject::tr("AnyScan Mobile (QR)"),
+                                  QObject::tr("Mobile phone (QR)"),
                                   ScanDeviceType::MOBILE));
     return devices;
 }
@@ -300,7 +300,7 @@ MobileSource::initialize()
 
     if (m_client_uuid.isEmpty() || m_private_key_pem.isEmpty() || m_public_key_pem.isEmpty())
     {
-        setFault(QStringLiteral("INIT_FAILED"), tr("Could not initialize AnyScan device identity."));
+        setFault(QStringLiteral("INIT_FAILED"), tr("Could not set up mobile scanning."));
         Debug(QS("Mobile identity init failed: uuid=%d private_key=%d public_key=%d",
                  !m_client_uuid.isEmpty(), !m_private_key_pem.isEmpty(), !m_public_key_pem.isEmpty()));
         return false;
@@ -1198,7 +1198,7 @@ MobileSource::postCreateSession(const std::function<void(bool)> &done)
             const SessionInfo info = parseSessionInfo(response.body);
             if (!info.isValid())
             {
-                setFault(QStringLiteral("INVALID_RESPONSE"), tr("Server did not return a valid mobile session."));
+                setFault(QStringLiteral("INVALID_RESPONSE"), tr("No valid mobile session received."));
                 Debug(QS("CreateSession returned no usable session"));
                 done(false);
                 return;
@@ -1371,7 +1371,7 @@ MobileSource::onWebSocketTextMessage(const QString &message)
     {
         refreshSessionState();
         const QString error_message = msg.value(QStringLiteral("message")).toString().trimmed();
-        emit scanError(error_message.isEmpty() ? tr("AnyScan reported an error.") : error_message);
+        emit scanError(error_message.isEmpty() ? tr("The mobile scan service reported an error.") : error_message);
         return;
     }
 
@@ -1462,14 +1462,14 @@ MobileSource::startScan(const ScanParameters &)
             if (!response.isOk())
             {
                 applyFault(response.fault);
-                emit scanError(m_last_fault_message.isEmpty() ? tr("Could not start AnyScan capture.") : m_last_fault_message);
+                emit scanError(m_last_fault_message.isEmpty() ? tr("Could not start scanning with the phone.") : m_last_fault_message);
                 return;
             }
 
             const QString scan_id = findSoapText(response.body, QStringLiteral("ScanId"));
             if (scan_id.isEmpty())
             {
-                emit scanError(tr("Server did not return a scan ID."));
+                emit scanError(tr("Could not start the scan on the phone."));
                 return;
             }
 
@@ -1539,7 +1539,7 @@ MobileSource::handleScanCompleted(const QString &scan_id)
             Debug(QS("Scan image download failed or decoded empty: <%s>", CSTR(scan_id)));
             m_is_scanning = false;
             m_pending_scan_id.clear();
-            emit scanError(tr("Failed to download the scanned image from AnyScan."));
+            emit scanError(tr("Could not download the scanned image."));
             return;
         }
 
@@ -1903,7 +1903,7 @@ MobileSource::updateHeartbeatState()
 int
 runMobileSelfTest(QTextStream &out)
 {
-    MobileSource mobile_source(QStringLiteral("mobile:anyscan"), QStringLiteral("AnyScan Mobile (QR)"));
+    MobileSource mobile_source(QStringLiteral("mobile:anyscan"), QStringLiteral("Mobile phone (QR)"));
     const bool init_ok = mobile_source.initialize();
 
     if (!init_ok)

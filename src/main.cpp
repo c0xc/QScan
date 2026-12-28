@@ -23,6 +23,7 @@
 
 #include <QGuiApplication>
 #include <QIcon>
+#include <QLocale>
 #include <QStyle>
 #include <QTextStream>
 
@@ -141,6 +142,24 @@ main(int argc, char *argv[])
     app.setOrganizationName("c0xc");
 
     app.setApplicationVersion(QString(PROGRAM_VERSION));
+
+    //Initialize QTranslator, load default translation;
+    //To change the language manually, LANGUAGE=de ...;
+    const QString program = QStringLiteral("qscan");
+    QTranslator translator_locale;
+    QProcessEnvironment env(QProcessEnvironment::systemEnvironment());
+    //qscan_de.qm
+    if (env.contains("LANGUAGE")
+        && translator_locale.load(program + "_" + env.value("LANGUAGE").toLower(), ":/i18n"))
+        QCoreApplication::installTranslator(&translator_locale);
+    //qscan_de.qm (qm files with locale suffix, e.g., _de)
+    else if (translator_locale.load(QLocale(), program, "_", ":/i18n"))
+        QCoreApplication::installTranslator(&translator_locale);
+    //qscan_german.qm
+    else if (translator_locale.load(
+                 program + "_" + QLocale::languageToString(QLocale().language()).toLower(),
+                 ":/i18n"))
+        QCoreApplication::installTranslator(&translator_locale);
 
     //Set a deterministic app/window icon
     //Many desktop environments use this for taskbar/dock icons
@@ -265,7 +284,7 @@ main(int argc, char *argv[])
             text += "\n\n" + QObject::tr(
                 "Tip of the day: This looks like an HP (hpaio) device. "
                 "If HP's plugin/driver installer is blocking scans, resolve that first and then retry (HP Device Manager). "
-                "If HP's plugin software gives you a bad day, consider adding the scanner as eSCL as a workaround (Add Source...).");
+                "If the HP plugin software still causes problems, consider adding the scanner as eSCL as a workaround (Add Source...).");
         }
 
         QMessageBox box(QMessageBox::Critical, QObject::tr("Device Error"), text, QMessageBox::NoButton, &selector);

@@ -39,9 +39,9 @@ MobileSessionWidget::faultStatusLine(const QString &code)
     if (code == QLatin1String("ACCOUNT_LOCKED"))
         return MobileSessionWidget::tr("Account locked");
     if (code == QLatin1String("SERVICE_UNREACHABLE"))
-        return MobileSessionWidget::tr("Service unreachable");
+        return MobileSessionWidget::tr("Mobile scanning unreachable");
     if (code == QLatin1String("SERVICE_TIMEOUT"))
-        return MobileSessionWidget::tr("Service not answering");
+        return MobileSessionWidget::tr("Mobile scanning not responding");
     return MobileSessionWidget::tr("Pairing failed");
 }
 
@@ -244,7 +244,7 @@ MobileSessionWidget::statusText() const
         return tr("Phone not paired");
 
     if (!m_source->isServiceReachable())
-        return tr("Service unavailable");
+        return tr("Mobile scanning unavailable");
 
     if (session.mobile_connected)
         return tr("Phone connected");

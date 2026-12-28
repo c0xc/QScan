@@ -205,7 +205,7 @@ ScannerSource::startScan(const ScanParameters &params)
                 {
                     QString msg = error;
                     if (msg.isEmpty())
-                        msg = self->tr("Scan failed");
+                        msg = self->tr("Scan failed"); //TODO fix error handling
                     self->m_is_scanning = false;
                     Q_EMIT self->scanError(msg);
                     return;
@@ -358,8 +358,8 @@ ScannerSource::startPreview()
                         Debug(QS("Preview scan failed (internal): <no details>"));
 
                     const QString msg = error.isEmpty()
-                        ? self->tr("Preview scan failed")
-                        : self->tr("Preview scan failed: %1").arg(error);
+                        ? self->tr("Preview scan failed") //TODO fix error handling
+                        : self->tr("Preview scan failed: %1").arg(error); //TODO fix error handling
                     self->m_preview_active = false;
                     Q_EMIT self->scanError(msg);
                     return;

@@ -250,7 +250,7 @@ MainWindow::MainWindow(ScanSource *source, QWidget *parent)
             setScanningWaitCursor(true);
 
             if (m_scanner_status_label)
-                m_scanner_status_label->setText(tr("\u231b Scanning..."));
+                m_scanner_status_label->setText(QStringLiteral("\u231b ") + tr("Scanning..."));
         });
         connect(m_scan_source, SIGNAL(scanComplete()),
                 this, SLOT(onScanComplete()));
@@ -566,7 +566,7 @@ MainWindow::updateStatusBar()
     if (m_scanner_status_label)
     {
         if (m_scan_source && m_scan_source->isScanning())
-            m_scanner_status_label->setText(tr("\u231b Scanning..."));
+            m_scanner_status_label->setText(QStringLiteral("\u231b ") + tr("Scanning..."));
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
         else if (m_session_widget && !m_session_widget->statusText().trimmed().isEmpty())
             m_scanner_status_label->setText(m_session_widget->statusText());
@@ -623,8 +623,11 @@ MainWindow::selectPage(int index)
 void
 MainWindow::onOpenImageRequested()
 {
+    const QString image_filter = tr("Images")
+        + QStringLiteral(" (*.png *.tif *.tiff *.jpg *.jpeg *.bmp *.gif *.webp);;")
+        + tr("All Files") + QStringLiteral(" (*)");
     const QString path = QFileDialog::getOpenFileName(this, tr("Open Image"), QString(),
-        tr("Images (*.png *.tif *.tiff *.jpg *.jpeg *.bmp *.gif *.webp);;All Files (*)"));
+        image_filter);
     if (path.isEmpty())
         return;
     openImageFile(path);
@@ -1301,7 +1304,7 @@ MainWindow::onScanClicked()
         m_preview->showPlaceholder();
 
     if (m_scanner_status_label)
-        m_scanner_status_label->setText(tr("\u231b Scanning..."));
+        m_scanner_status_label->setText(QStringLiteral("\u231b ") + tr("Scanning..."));
     else
         statusBar()->showMessage(tr("Scanning..."));
 
@@ -1390,10 +1393,10 @@ MainWindow::saveDocument()
     //Commit visible crop before export
     commitVisibleCrop();
 
-    const QString pdf_filter = tr("PDF Document (*.pdf)");
-    const QString tiff_filter = tr("TIFF Document (*.tif *.tiff)");
-    const QString png_filter = tr("PNG Image (*.png)");
-    const QString jpeg_filter = tr("JPEG Image (*.jpg *.jpeg)");
+    const QString pdf_filter = tr("PDF Document") + QStringLiteral(" (*.pdf)");
+    const QString tiff_filter = tr("TIFF Document") + QStringLiteral(" (*.tif *.tiff)");
+    const QString png_filter = tr("PNG Image") + QStringLiteral(" (*.png)");
+    const QString jpeg_filter = tr("JPEG Image") + QStringLiteral(" (*.jpg *.jpeg)");
 
     QFileDialog dialog(this, tr("Save Document"), defaultSavePath());
     dialog.setAcceptMode(QFileDialog::AcceptSave);
@@ -1877,7 +1880,7 @@ MainWindow::onScanStatusMessage(const QString &message)
 {
     if (m_scan_source && m_scan_source->isScanning() && m_scanner_status_label)
     {
-        m_scanner_status_label->setText(tr("\u231b %1").arg(message));
+        m_scanner_status_label->setText(QStringLiteral("\u231b ") + message);
         return;
     }
 
@@ -2561,7 +2564,7 @@ MainWindow::onPreviewHintPointClicked(const QPointF &normalized_pos)
 
     if (m_crop_mode != ScanControlPanel::CropAuto)
     {
-        statusBar()->showMessage(tr("Hint is available in Auto crop mode"), 2500);
+        statusBar()->showMessage(tr("Hint is available in Auto-crop mode"), 2500);
         return;
     }
 

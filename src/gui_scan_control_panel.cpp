@@ -396,7 +396,7 @@ ScanControlPanel::setAutoCropWarning(const QString &tooltip, bool enabled)
     if (enabled && !tooltip.isEmpty())
         effective_tooltip = QStringLiteral("%1\n%2").arg(tooltip, level_suffix);
     else
-        effective_tooltip = tr("Auto crop (click again to increase sensitivity, double-click for analysis)\n%1").arg(level_suffix);
+        effective_tooltip = tr("Auto-crop (click again to increase sensitivity, double-click for analysis)\n%1").arg(level_suffix);
 
     m_crop_auto_button->setToolTip(effective_tooltip);
     m_crop_auto_button->style()->unpolish(m_crop_auto_button);
@@ -422,11 +422,11 @@ ScanControlPanel::onAdvancedToggled()
 
     if (m_advanced_visible)
     {
-        m_advanced_button->setText(tr("Advanced ▲"));
+        m_advanced_button->setText(tr("Advanced") + QStringLiteral(" ▲"));
     }
     else
     {
-        m_advanced_button->setText(tr("Advanced ▼"));
+        m_advanced_button->setText(tr("Advanced") + QStringLiteral(" ▼"));
     }
 }
 
@@ -493,7 +493,7 @@ ScanControlPanel::setupUi()
     scan_layout->addLayout(form_layout);
 
     //Advanced button
-    m_advanced_button = new QPushButton(tr("Advanced ▼"));
+    m_advanced_button = new QPushButton(tr("Advanced") + QStringLiteral(" ▼"));
     m_advanced_button->setFlat(true);
     connect(m_advanced_button, SIGNAL(clicked()),
             this, SLOT(onAdvancedToggled()));
@@ -512,7 +512,7 @@ ScanControlPanel::setupUi()
     m_depth_combo = new QComboBox;
     connect(m_depth_combo, SIGNAL(currentIndexChanged(int)),
             this, SLOT(onScanSettingChanged()));
-    m_depth_label = new QLabel(tr("Depth:"));
+    m_depth_label = new QLabel(tr("Bit depth:"));
     advanced_layout->addRow(m_depth_label, m_depth_combo);
     m_depth_label->setVisible(false);
     m_depth_combo->setVisible(false);
@@ -616,7 +616,7 @@ ScanControlPanel::setupUi()
     m_crop_mode_group->addButton(m_crop_manual_button, (int)CropManual);
     crop_layout->addWidget(m_crop_manual_button);
 
-    m_crop_auto_button->setToolTip(tr("Auto crop (click again to increase sensitivity, double-click for analysis)"));
+    m_crop_auto_button->setToolTip(tr("Auto-crop (click again to increase sensitivity, double-click for analysis)"));
     m_crop_auto_button->installEventFilter(this);
     connect(m_crop_auto_button, &QToolButton::pressed, this, [this]()
     {
@@ -675,8 +675,8 @@ ScanControlPanel::setupUi()
 
     //Rotation buttons
     QHBoxLayout *rotate_layout = new QHBoxLayout;
-    m_rotate_left_button = new QPushButton(tr("↺ Rotate Left"));
-    m_rotate_right_button = new QPushButton(tr("↻ Rotate Right"));
+    m_rotate_left_button = new QPushButton(QStringLiteral("↺ ") + tr("Rotate Left"));
+    m_rotate_right_button = new QPushButton(QStringLiteral("↻ ") + tr("Rotate Right"));
     connect(m_rotate_left_button, SIGNAL(clicked()),
             this, SIGNAL(rotateLeftRequested()));
     connect(m_rotate_right_button, SIGNAL(clicked()),
@@ -773,6 +773,7 @@ ScanControlPanel::populatePageSizes()
 
     //Auto-detect: device reports the sheet size (ADF with ald + swcrop).
     //Shown disabled on devices that cannot detect.
+    //: Page size option; a short form like "Auto" is also acceptable.
     m_page_size_combo->addItem(tr("Auto-detect"), QSizeF(0, 0));
     m_page_size_combo->setItemData(m_page_size_combo->count() - 1,
                                    QStringLiteral("auto-detect"), PageSizeNameRole);

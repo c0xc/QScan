@@ -283,10 +283,11 @@ ScannerSelector::setupUi()
     source_row->addStretch();
 
     m_btn_add_source = new QToolButton;
-    m_btn_add_source->setText(tr("Add Source…"));
+    m_btn_add_source->setText(tr("Add Source") + QStringLiteral("…"));
     m_btn_add_source->setPopupMode(QToolButton::InstantPopup);
     QMenu *menu = new QMenu(m_btn_add_source);
-    QAction *act_add_escl = menu->addAction(tr("AirScan (eSCL)…"));
+    QAction *act_add_escl = menu->addAction(tr("AirScan (eSCL)")
+        + QStringLiteral("…"));
     connect(act_add_escl, &QAction::triggered, this, &ScannerSelector::onAddEsclSourceRequested);
     m_btn_add_source->setMenu(menu);
     source_row->addWidget(m_btn_add_source);
@@ -446,7 +447,7 @@ ScannerSelector::populateDeviceList()
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
     if (!other.isEmpty())
     {
-        addHeaderItem(m_device_list, tr("Handheld"));
+        addHeaderItem(m_device_list, tr("Mobile devices"));
         foreach (const ScanDeviceInfo &dev, other)
         {
             QListWidgetItem *item = new QListWidgetItem(dev.description);
@@ -454,7 +455,7 @@ ScannerSelector::populateDeviceList()
             item->setData(Qt::UserRole + 1, (int)dev.type);
             item->setData(Qt::UserRole + 2, dev.description);
             item->setIcon(iconForDeviceListItem(dev, style()));
-            item->setToolTip(tr("Mobile phone camera via AnyScan server.\nA QR code will be shown after selecting this device."));
+            item->setToolTip(tr("Mobile camera.\nA QR code will be shown after selecting this device."));
 
             if (!dev.selectable)
                 item->setFlags(Qt::NoItemFlags);
@@ -467,7 +468,9 @@ ScannerSelector::populateDeviceList()
 
     if (m_device_list->count() == 0)
     {
-        QListWidgetItem *none = new QListWidgetItem(tr("No devices found yet.\nUse \"Add Source…\" to add an AirScan (eSCL) scanner."));
+        QListWidgetItem *none = new QListWidgetItem(
+            tr("No devices found yet.\nUse \"%1\" to add an AirScan (eSCL) scanner.")
+                .arg(tr("Add Source") + QStringLiteral("…")));
         none->setFlags(Qt::NoItemFlags);
         none->setIcon(style()->standardIcon(QStyle::SP_MessageBoxInformation));
         m_device_list->addItem(none);
@@ -476,7 +479,9 @@ ScannerSelector::populateDeviceList()
 
     if (!any_selectable)
     {
-        QListWidgetItem *none = new QListWidgetItem(tr("No usable devices found yet.\nUse \"Add Source…\" to add an AirScan (eSCL) scanner."));
+        QListWidgetItem *none = new QListWidgetItem(
+            tr("No usable devices found yet.\nUse \"%1\" to add an AirScan (eSCL) scanner.")
+                .arg(tr("Add Source") + QStringLiteral("…")));
         none->setFlags(Qt::NoItemFlags);
         none->setIcon(style()->standardIcon(QStyle::SP_MessageBoxInformation));
         m_device_list->addItem(none);
@@ -555,7 +560,7 @@ ScannerSelector::onEsclTestClicked()
 
     const QString input = m_escl_url_edit->text();
 
-    m_escl_status->setText(tr("Testing…"));
+    m_escl_status->setText(tr("Testing") + QStringLiteral("…"));
     m_btn_escl_test->setEnabled(false);
     m_btn_escl_save->setEnabled(false);
     m_escl_label_edit->setVisible(false);
@@ -787,16 +792,16 @@ ScannerSelector::updateCapabilitiesDisplay()
         //like a corporate proxy
         //(Scanning via eSCL can be a workaround in this case.)
 
-        info = tr("Scanner device selected. Click OK to continue.");
+        info = tr("Scanner selected. Click OK to continue.");
     }
     else if (type == ScanDeviceType::CAMERA)
     {
-        info = tr("Camera device selected. Click OK to continue.");
+        info = tr("Camera selected. Click OK to continue.");
     }
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
     else if (type == ScanDeviceType::MOBILE)
     {
-        info = tr("AnyScan mobile device. A QR code will be shown to pair your phone.");
+        info = tr("Mobile camera. A QR code will be shown to pair your phone.");
     }
 #endif
     else

@@ -180,7 +180,7 @@ ImageViewWidget::ImageViewWidget(const ScanImage &image,
         .arg(m_image.width()).arg(m_image.height()), details_panel));
     form->addRow(tr("Color"), new QLabel(m_image.isGrayscale()
         ? tr("Grayscale") : tr("RGB"), details_panel));
-    form->addRow(tr("Bit depth"), new QLabel(tr("%1 bits/sample, %2 bits/pixel")
+    form->addRow(tr("Bit depth"), new QLabel(tr("%1 bits/channel, %2 bits/pixel")
         .arg(m_image.bitsPerSample()).arg(m_image.depth()), details_panel));
     if (m_image.resolutionDpi() > 0)
     {

@@ -224,7 +224,7 @@ exportErrorMessage(const DocumentExporter::Error &error)
             text = QObject::tr("Unknown export error.");
             break;
         case DocumentExporter::Error::Cause::WrongMode:
-            text = QObject::tr("Exporter mode does not match.");
+            text = QObject::tr("Export mode does not match.");
             break;
         case DocumentExporter::Error::Cause::EmptyOutputPath:
             text = QObject::tr("Output path is empty.");
@@ -247,7 +247,7 @@ exportErrorMessage(const DocumentExporter::Error &error)
                 : QObject::tr("No image data.");
             break;
         case DocumentExporter::Error::Cause::UnsupportedPageLayout:
-            text = QObject::tr("Page %1 has an unsupported pixel layout.")
+            text = QObject::tr("Page %1 uses an unsupported image format.")
                 .arg(error.page_index + 1);
             break;
         case DocumentExporter::Error::Cause::OutputDirectoryMissing:
@@ -257,7 +257,7 @@ exportErrorMessage(const DocumentExporter::Error &error)
             text = QObject::tr("Could not create temporary file.");
             break;
         case DocumentExporter::Error::Cause::TemporaryDirUnavailable:
-            text = QObject::tr("No temporary export directory.");
+            text = QObject::tr("Temporary export directory is unavailable.");
             break;
         case DocumentExporter::Error::Cause::OutputOpenFailed:
             text = QObject::tr("Could not open output file.");
@@ -266,7 +266,7 @@ exportErrorMessage(const DocumentExporter::Error &error)
             text = QObject::tr("Could not write output file.");
             break;
         case DocumentExporter::Error::Cause::EncoderCreateFailed:
-            text = QObject::tr("Could not create encoder.");
+            text = QObject::tr("Could not start image encoding.");
             break;
         case DocumentExporter::Error::Cause::EncodeFailed:
             text = QObject::tr("Could not encode image.");
@@ -278,10 +278,10 @@ exportErrorMessage(const DocumentExporter::Error &error)
             text = QObject::tr("Lossless PDF compression is unavailable.");
             break;
         case DocumentExporter::Error::Cause::PdfJpegUnavailable:
-            text = QObject::tr("PDF JPEG encoding is unavailable.");
+            text = QObject::tr("JPEG compression for PDF is not available.");
             break;
         case DocumentExporter::Error::Cause::QpdfFailed:
-            text = QObject::tr("PDF writer failed.");
+            text = QObject::tr("Creation of PDF failed.");
             break;
     }
 
@@ -301,7 +301,7 @@ pdfImportErrorMessage(const PdfImporter::Error &error)
         case PdfImporter::Error::Cause::Unavailable:
             return QObject::tr("PDF import is unavailable.");
         case PdfImporter::Error::Cause::InvalidDpi:
-            return QObject::tr("Invalid DPI.");
+            return QObject::tr("Invalid DPI resolution.");
         case PdfImporter::Error::Cause::OpenFailed:
             return QObject::tr("Could not open PDF.");
         case PdfImporter::Error::Cause::NoPages:
@@ -712,7 +712,7 @@ PageListWidget::showPageInfo(int index)
         source_form->addRow(tr("Device"), new QLabel(page.sourceName()));
 
     if (!page.backendKind().trimmed().isEmpty())
-        source_form->addRow(tr("Backend"), new QLabel(page.backendKind()));
+        source_form->addRow(tr("Scanner interface"), new QLabel(page.backendKind()));
 
     if (page.scanTime().isValid())
         source_form->addRow(tr("Added"), new QLabel(
@@ -722,12 +722,13 @@ PageListWidget::showPageInfo(int index)
 
     if (page.hasRequest())
     {
-        QGroupBox *request_group = new QGroupBox(tr("Request"));
+        QGroupBox *request_group = new QGroupBox(tr("Scan settings"));
         QFormLayout *request_form = new QFormLayout(request_group);
 
         QString request_size;
         if (page.detectPageSize())
         {
+            //: Page info value; a short form like "Auto" is also acceptable.
             request_size = tr("Auto-detect");
         }
         else if (page.autoPageSize())
@@ -746,7 +747,7 @@ PageListWidget::showPageInfo(int index)
         if (page.scanResolutionDpi() > 0)
             request_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.scanResolutionDpi())));
         if (!page.scanColorMode().isEmpty())
-            request_form->addRow(tr("Mode"), new QLabel(page.scanColorMode()));
+            request_form->addRow(tr("Color mode"), new QLabel(page.scanColorMode()));
         layout->addWidget(request_group);
     }
 
@@ -757,12 +758,12 @@ PageListWidget::showPageInfo(int index)
     if (page.hasEffectiveResolutionDpi())
         result_form->addRow(tr("Resolution"), new QLabel(tr("%1 dpi").arg(page.effectiveResolutionDpi())));
     if (page.hasEffectiveColorMode())
-        result_form->addRow(tr("Mode"), new QLabel(page.effectiveColorMode()));
+        result_form->addRow(tr("Color mode"), new QLabel(page.effectiveColorMode()));
     const ScanImage &stored_image = page.rawScanImage();
     if (!stored_image.isNull())
     {
         result_form->addRow(tr("Image format"), new QLabel(page.imageFormatName()));
-        result_form->addRow(tr("Bit depth"), new QLabel(tr("%1 bits/sample, %2 bits/pixel")
+        result_form->addRow(tr("Bit depth"), new QLabel(tr("%1 bits/channel, %2 bits/pixel")
             .arg(stored_image.bitsPerSample()).arg(stored_image.depth())));
 
         const QString profile_text = imageColorProfileText(stored_image);
@@ -787,7 +788,7 @@ PageListWidget::showPageInfo(int index)
 
     QGroupBox *adjustments_group = new QGroupBox(tr("Image adjustments"));
     QFormLayout *adjustments_form = new QFormLayout(adjustments_group);
-    adjustments_form->addRow(tr("Rotation"), new QLabel(tr("%1\u00b0").arg(page.rotation())));
+    adjustments_form->addRow(tr("Rotation"), new QLabel(QStringLiteral("%1\u00b0").arg(page.rotation())));
 
     QString crop_text = tr("Off");
     if (page.cropMode() == ScannedPage::CropAuto)

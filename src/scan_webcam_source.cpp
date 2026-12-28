@@ -374,7 +374,7 @@ WebcamSource::onPreviewTimer()
                      m_frame_fail_count,
                      static_cast<long long>(m_preview_fail_start_time.elapsed())));
             stopPreview();
-            emit scanError(tr("Failed to capture frames from camera."));
+            emit scanError(tr("Could not capture an image from the camera."));
         }
     }
 }

@@ -91,7 +91,7 @@ ScanManager::initialize()
     enumerateCameras();
 
 #if defined(QSCAN_ENABLE_MOBILE_SOURCE)
-    emit enumerationProgress(tr("Checking mobile source..."));
+    emit enumerationProgress(tr("Looking for mobile phones..."));
     //Enumerate virtual mobile source entry
     {
         QList<ScanDeviceInfo> mobile_devices = MobileSource::enumerateDevices();
@@ -220,13 +220,13 @@ ScanManager::testEsclEndpoint(const QString &user_input,
                 if (compat == escl::CompatibilityResult::SoapHt)
                 {
                     //Reference: M476DW_ESCL_INCOMPATIBILITY_ANALYSIS.md
-                    error_out = tr("This device looks like SOAP-HT (HorseThief) and likely cannot scan via AirScan (eSCL). ")
-                              + tr("It may still answer eSCL info endpoints, but pull scanning fails (HP M476dw is a known example). ")
-                              + tr("Install the official SANE drivers for this scanner.");
+                    error_out = tr("This scanner advertises AirScan (eSCL) but likely does not support scanning through it. ")
+                              + tr("HP M476dw is a known example. ")
+                              + tr("Install the official Linux driver (SANE) for this scanner.");
                 }
                 else if (compat == escl::CompatibilityResult::NotEscl)
                 {
-                    error_out = tr("ScannerCapabilities is not reachable on this host. This does not look like a working AirScan (eSCL) endpoint.");
+                    error_out = tr("This does not appear to be a working AirScan (eSCL) device (ScannerCapabilities check failed).");
                 }
                 else
                 {
