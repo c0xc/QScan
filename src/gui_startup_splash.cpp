@@ -25,6 +25,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFont>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QLinearGradient>
 #include <QObject>
@@ -110,8 +111,16 @@ StartupSplash::buildSplashPixmap()
 
     painter.setPen(QColor(82, 79, 71, 200));
     QFont subtitle_font(QStringLiteral("Roboto"), 12);
+    const QString subtitle = QObject::tr("Preparing scanner backends");
+    const QRect subtitle_rect(357, 162, splash_size.width() - 357 - 24, 30);
+    const int subtitle_width = QFontMetrics(subtitle_font).horizontalAdvance(subtitle);
+    if (subtitle_width > subtitle_rect.width())
+    {
+        const qreal scale = static_cast<qreal>(subtitle_rect.width()) / subtitle_width;
+        subtitle_font.setPointSizeF(qMax<qreal>(8.0, subtitle_font.pointSizeF() * scale));
+    }
     painter.setFont(subtitle_font);
-    painter.drawText(QRect(357, 162, 300, 30), Qt::AlignLeft | Qt::AlignVCenter, QObject::tr("Preparing scanner backends"));
+    painter.drawText(subtitle_rect, Qt::AlignLeft | Qt::AlignVCenter, subtitle);
 
     painter.setPen(QColor(40, 40, 40, 58));
     QFont watermark_font(QStringLiteral("Inconsolata"), 14, QFont::DemiBold);

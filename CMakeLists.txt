@@ -280,8 +280,10 @@ add_executable(qscan ${SOURCES} ${HEADERS_WITH_MOC})
 if(QT_VERSION_MAJOR EQUAL 6)
     find_package(Qt6 COMPONENTS LinguistTools QUIET)
     if(TARGET Qt6::lrelease)
+        file(GLOB QSCAN_TS_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+            CONFIGURE_DEPENDS languages/*.ts)
         qt_add_translations(qscan
-            TS_FILES languages/qscan_de.ts
+            TS_FILES ${QSCAN_TS_FILES}
             RESOURCE_PREFIX "/i18n")
     endif()
 endif()

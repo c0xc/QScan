@@ -1202,7 +1202,7 @@ Versuchen Sie es später.</translation>
         <translation>Scanner-Schnittstellen werden vorbereitet</translation>
     </message>
     <message>
-        <location filename="../src/gui_startup_splash.cpp" line="147"/>
+        <location filename="../src/gui_startup_splash.cpp" line="156"/>
         <source>Starting QScan...</source>
         <translation>QScan wird gestartet...</translation>
     </message>
